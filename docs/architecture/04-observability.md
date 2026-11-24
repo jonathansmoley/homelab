@@ -6,17 +6,17 @@
 flowchart LR
     subgraph Sources["Metric Sources"]
         HostMetrics[Debian host metrics]
-        DockerMetrics[Core Docker service metrics]
+        ServiceMetrics[Core systemd service metrics]
         GuestMetrics[Proxmox project VM metrics]
         AppMetrics[Portfolio application metrics]
         CaddyMetrics[Host Caddy metrics]
     end
 
-    Prom[Host Docker<br/>Prometheus]
-    Grafana[Host Docker<br/>Grafana]
+    Prom[Host systemd<br/>Prometheus]
+    Grafana[Host systemd<br/>Grafana]
 
     HostMetrics --> Prom
-    DockerMetrics --> Prom
+    ServiceMetrics --> Prom
     GuestMetrics --> Prom
     AppMetrics --> Prom
     CaddyMetrics --> Prom
@@ -29,13 +29,13 @@ flowchart LR
 flowchart LR
     subgraph Sources["Log Sources"]
         HostLogs[Debian host / systemd]
-        CoreLogs[Core Docker services]
+        CoreLogs[Core host services / systemd journal]
         ProjectLogs[Project VM / Docker workloads]
     end
 
     Agent[Log shipping agent]
-    Loki[Host Docker<br/>Loki]
-    Grafana[Host Docker<br/>Grafana]
+    Loki[Host systemd<br/>Loki]
+    Grafana[Host systemd<br/>Grafana]
 
     HostLogs --> Agent
     CoreLogs --> Agent
@@ -49,11 +49,11 @@ flowchart LR
 ```mermaid
 flowchart TB
     subgraph Collect["Collection"]
-        Exporters[Host / Docker / project / app metrics]
+        Exporters[Host service / project / app metrics]
         Agents[Host and project log agents]
     end
 
-    subgraph Store["Host Docker Services"]
+    subgraph Store["Host systemd services"]
         Prom[Prometheus]
         Loki[Loki]
     end
@@ -68,15 +68,15 @@ flowchart TB
 
 ## Required Dashboards (MVP)
 
-1. **Infrastructure Health** – Debian host, Docker core services, and Proxmox
+1. **Infrastructure Health** – Debian host, core services, and Proxmox
    project environments
 2. **Project Environment Detail** – per-VM and workload drill-down
 3. **Application** – portfolio request rate, latency, errors, and saturation
 
 ## Notes
 
-- Prometheus, Grafana, and Loki run as Docker containers on the Debian host OS.
-- Collect metrics and logs from the host, core Docker services, and project
-  workloads.
+- Prometheus, Grafana, and Loki run as systemd-managed services on the Debian
+  host.
+- Collect metrics and logs from the host, core services, and project workloads.
 - Grafana is the single pane of glass for metrics and logs.
 - Avoid collecting secrets or sensitive payloads in logs.

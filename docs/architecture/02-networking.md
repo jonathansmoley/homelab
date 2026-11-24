@@ -12,32 +12,35 @@ flowchart LR
 
     subgraph Host["Debian / Proxmox Host"]
         Firewall[nftables<br/>LAN access default drop]
-        NAT[Outbound NAT<br/>vmbr1 → internet]
+        NAT[Outbound NAT<br/>project networks → internet]
         Peer[NetBird peer / subnet router]
-        Tunnel[Cloudflare Tunnel container]
-        Caddy[Caddy container]
-        AdGuard[AdGuard Home container]
+        Tunnel[Cloudflare Tunnel service]
+        Caddy[Caddy service]
+        AdGuard[AdGuard Home service]
 
-        subgraph Core["Other host Docker services"]
+        subgraph Core["Other systemd-managed host services"]
             Bao[OpenBao]
             PG[PostgreSQL]
             Observability[Prometheus / Grafana / Loki]
         end
 
-        subgraph ProjectNet["vmbr1 · project subnet"]
-            Project[Project / portfolio VMs]
+        subgraph DevNet["Private dev network"]
             Dev[Development VMs]
+        end
+        subgraph ProdNet["Private prod network"]
+            Project[Project / portfolio VMs]
             Test[Temporary test environments]
         end
     end
 
-    LAN -->|TCP/UDP 53 only| AdGuard
     LAN --- Firewall
     NBPeers <--> NBMgmt
     NBMgmt -. peer coordination .-> Peer
     NBPeers -->|Authorized overlay route| Peer
-    Peer --> ProjectNet
-    ProjectNet --> NAT
+    Peer --> DevNet
+    Peer --> ProdNet
+    DevNet --> NAT
+    ProdNet --> NAT
     NAT --> Internet
     Internet --> CF
     CF -->|Tunnel ingress| Tunnel
@@ -46,16 +49,23 @@ flowchart LR
 
 - The Debian/Proxmox host uses `vmbr0` for the local LAN. Its address is
   deployment-specific (`<LAN_HOST_IP>/<LAN_PREFIX>`).
-- Proxmox guests use the dedicated `vmbr1` project subnet. Its CIDR, gateway,
-  and guest addresses are deployment-specific (`<PROJECT_SUBNET>`).
+- Host systemd-managed services form the platform zone. Proxmox guests use separate
+  private networks for dev and prod. Their CIDRs, gateways, and guest
+  addresses are deployment-specific and must not overlap the LAN, NetBird
+  overlay/routes, other VPNs, or container networks used inside project guests.
+- Dev and prod can initially use internal Proxmox bridges/VNets without
+  physical VLAN tags; router/switch VLAN capability is not yet known.
 - Host `nftables` defaults to drop for local-LAN-initiated access to host
-  services and `vmbr1`. The only exception is TCP/UDP port 53 from the LAN to
-  AdGuard Home.
+  services and project networks. AdGuard Home listens on the private dev and
+  prod bridges only; no host-LAN DNS exception is enabled.
 - Host NAT allows project guests to make outbound internet connections for
   package and image downloads; it does not allow LAN-initiated access.
+- Host `nftables` defaults to drop for forwarding between private zones and
+  permits only documented service flows. Dev cannot initiate connections to
+  prod.
 - The Debian host runs a NetBird peer using NetBird-hosted management and
-  advertises the project subnet. NetBird policies restrict which peers can
-  reach the host and guest addresses.
+  advertises only the required project subnets. NetBird policies restrict
+  which peers can reach the host and guest addresses.
 - No public SSH or other host ports are exposed.
 
 ## Internal DNS and Routing
@@ -64,26 +74,29 @@ flowchart LR
 flowchart TB
     LAN[Local LAN client]
     Remote[Authorized NetBird peer]
-    Project[Project environment]
-    AGH[AdGuard Home<br/>host Docker · *.internal]
-    Caddy[Caddy<br/>host Docker · internal routing]
+    Dev[Dev environment]
+    Prod[Prod environment]
+    AGH[AdGuard Home<br/>systemd service · *.internal]
+    Caddy[Caddy<br/>systemd service · internal routing]
 
-    LAN -->|DNS TCP/UDP 53 only| AGH
+    LAN -.->|No access| AGH
     Remote -->|NetBird route + DNS| AGH
-    Project -->|DNS| AGH
+    Dev -->|DNS| AGH
+    Prod -->|DNS| AGH
     AGH -->|openbao.internal| Bao[OpenBao]
     AGH -->|grafana.internal| Grafana[Grafana]
     AGH -->|prometheus.internal| Prom[Prometheus]
     AGH -->|app.internal / www.internal| Caddy
     AGH -->|db.internal| PG[(PostgreSQL)]
-    Caddy -->|Internal routes| Project
+    Caddy -->|Internal routes| Dev
+    Caddy -->|Internal routes| Prod
 ```
 
-AdGuard Home resolves internal names for local DNS clients, authorized
-NetBird peers, and project environments. LAN clients may query DNS but cannot
-initiate connections to other host services or project guests. Caddy provides
-internal service routing; PostgreSQL should only be reachable by authorized
-clients.
+AdGuard Home resolves internal names for project environments and, once routes
+and policies are configured, authorized NetBird peers. The host LAN is not an
+AdGuard client network and must not reach other host services or project guests.
+Guest-side DNS access remains to be tested. Caddy provides internal service
+routing; PostgreSQL should only be reachable by authorized clients.
 
 ## Public Request Path
 
@@ -91,9 +104,9 @@ clients.
 sequenceDiagram
     participant User as Public User
     participant CF as Cloudflare
-    participant Tunnel as Cloudflare Tunnel container
-    participant Caddy as Host Caddy container
-    participant App as Portfolio project VM
+    participant Tunnel as Cloudflare Tunnel service
+    participant Caddy as Host Caddy service
+    participant App as Portfolio project VM (prod network)
     participant OpenBao as Host OpenBao container
     participant DB as Host PostgreSQL container
 
@@ -136,5 +149,5 @@ sequenceDiagram
 - NetBird replaces Tailscale for private remote access and subnet routing.
 - NetBird management is hosted; no self-hosted NetBird control-plane service is
   planned.
-- Local LAN access to platform services is limited to DNS queries to AdGuard
-  Home; public access is through Cloudflare Tunnel and Caddy.
+- Local LAN access to AdGuard and other host platform services is not enabled;
+  public access is through Cloudflare Tunnel and Caddy.

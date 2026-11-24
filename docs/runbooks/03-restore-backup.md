@@ -7,7 +7,7 @@
 
 ## Purpose
 
-Restore host Docker service data, Proxmox project environments, or PostgreSQL
+Restore host service data, Proxmox project environments, or PostgreSQL
 logical backups from a known-good backup.
 
 ## When to Use
@@ -30,7 +30,7 @@ logical backups from a known-good backup.
 ### A. Create a PostgreSQL logical backup
 
 1. Choose the database and the configured protected backup destination.
-2. From the Debian host, run `pg_dump` in the PostgreSQL Docker container for
+2. From the Debian host, run `pg_dump` against the local PostgreSQL service for
    each database and write the dumps to the configured backup destination.
 3. Confirm the dump was created and is included in the backup retention policy.
 
@@ -44,21 +44,21 @@ logical backups from a known-good backup.
 5. Update AdGuard DNS or Caddy upstream configuration if the guest address
    changed.
 
-### C. Restore host Docker core service data
+### C. Restore host core service data
 
 1. Locate the protected backup of the service's configuration and persistent
-   data.
-2. Stop the affected Docker service on the Debian host.
+   data, including any systemd unit overrides.
+2. Stop the affected service with `systemctl` on the Debian host.
 3. Restore its configuration/data to the documented host paths and check
    ownership and permissions.
-4. Recreate/start the service using its Docker Compose configuration.
+4. Start the service with `systemctl` and verify its unit status and logs.
 5. Verify the service and its dependent workloads.
 
 ### D. Restore PostgreSQL from logical backup (pg_dump)
 
 1. Locate the desired dump file (protected backup storage).
 2. Stop or quiesce the application that uses the database.
-3. Restore into the PostgreSQL Docker service:
+3. Restore into the host PostgreSQL service:
    ```bash
    # Example – adjust for actual tooling
    pg_restore --clean --if-exists -d <database> <backup-file>
@@ -91,7 +91,7 @@ logical backups from a known-good backup.
 ## Related
 
 - Proxmox project-environment backup schedule
-- Host Docker configuration/volume backup procedure
+- Host service configuration/data backup procedure
 - PostgreSQL `pg_dump` scripts / cron jobs
 - [RB-004 Recover Project Environment](04-recover-project-environment.md)
 - `docs/design.md` §8 Backup and Recovery

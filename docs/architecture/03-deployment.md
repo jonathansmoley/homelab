@@ -35,7 +35,7 @@ sequenceDiagram
     participant Host as Debian / Proxmox Host
     participant PVE as Proxmox
     participant VM as Portfolio project VM
-    participant Caddy as Host Caddy
+    participant Caddy as Host Caddy service
     participant App as Portfolio Docker workload
 
     Dev->>GH: git push
@@ -53,8 +53,10 @@ sequenceDiagram
 
 ## Notes
 
-- Core services are Docker containers on the Debian host OS; project workloads
-  run in Proxmox-managed environments.
+- Core services are systemd-managed native services on the Debian host OS;
+  project workloads run in Proxmox-managed environments.
+- Docker and Podman are deferred on the host while the firewall design is
+  resolved. Docker may be used inside project VMs.
 - Use VMs for Docker-based project workloads rather than nesting Docker inside
   LXCs.
 - GitHub Actions uses NetBird for private connectivity and narrowly scoped

@@ -9,8 +9,8 @@
 
 Deploy or update an application in its Proxmox project environment (primarily
 the portfolio Docker workload) via CI/CD or manually when necessary. Core
-platform services are updated separately on the Debian host with their Docker
-configuration.
+platform services are installed directly on the Debian host and managed by
+systemd; host Docker/Podman are deferred for now.
 
 ## When to Use
 
@@ -24,7 +24,10 @@ configuration.
 - NetBird connectivity to the Debian host and, for project workloads, the
   authorized project environment
 - SSH key access to the host/project VM or authorized Proxmox API credentials
-- Docker image available from its registry or another approved source
+- For a project workload, a Docker image is available from its registry or
+  another approved source
+- For a host core service, the approved package or vendor release and its
+  documented systemd unit
 - OpenBao (or GitHub Secrets) containing any required runtime secrets
 - Caddy configuration already present on the host for the target hostname
   (for public services)
@@ -32,7 +35,7 @@ configuration.
 
 ## Procedure
 
-### Automated path (preferred)
+### Automated path for project workloads (preferred)
 
 1. Push or merge the desired commit to the main branch of the application repository.
 2. Confirm the GitHub Actions workflow starts.
@@ -51,14 +54,16 @@ configuration.
    ```bash
    ssh <deploy-user>@<target-netbird-address>
    ```
-3. Pull or load the desired Docker image.
-4. Update or restart the service using its Docker Compose configuration on the
-   host or project VM, as appropriate.
-5. Confirm the service is healthy.
+3. Update the service using its deployment method:
+   - **Core host service:** update its package or approved release, then use
+     `systemctl` to restart the corresponding unit.
+   - **Project workload:** pull or load the desired Docker image, then update
+     or restart it using its Docker configuration inside the project VM.
+4. Confirm the service is healthy.
 
 ## Verification
 
-- [ ] Target Docker service is running the expected image version
+- [ ] Target service is running the expected package/release or image version
 - [ ] Application health endpoint returns success (or site loads)
 - [ ] Caddy is routing correctly (HTTPS certificate valid)
 - [ ] Recent logs appear in Loki
@@ -66,9 +71,10 @@ configuration.
 
 ## Rollback
 
-1. Identify the previous known-good image version from Git history or
+1. Identify the previous known-good package/release or image version from
    deployment notes.
-2. Redeploy that tag using either the automated workflow (revert commit) or the manual path above.
+2. Restore the previous release using its package/vendor rollback procedure or
+   redeploy the previous project image using the automated workflow or manual path.
 3. Re-run verification steps.
 4. If database migrations were involved, consult the database rollback notes before proceeding.
 

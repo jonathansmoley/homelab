@@ -51,7 +51,7 @@ Onboard a new application onto the platform in a consistent, secure, and observa
 5. **Networking & exposure**
    - Add internal DNS record(s) if useful (`newapp.internal`).
    - Update Caddy if the application should be publicly reachable.
-   - Attach the environment to the `vmbr1` project subnet.
+   - Attach the environment to the selected private dev or prod network.
    - Use host firewall rules to preserve LAN isolation and NetBird policies to
      restrict remote access.
 

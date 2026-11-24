@@ -7,8 +7,9 @@
 
 ## Purpose
 
-Recover a failed or corrupted Proxmox-managed project VM or LXC. Core Docker
-services run on the Debian host and have a separate restore procedure in RB-003.
+Recover a failed or corrupted Proxmox-managed project VM or LXC. Core
+systemd-managed services run on the Debian host and have a separate restore
+procedure in RB-003.
 
 ## When to Use
 
