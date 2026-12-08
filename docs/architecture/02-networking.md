@@ -46,7 +46,9 @@ flowchart LR
   AdGuard. The current broad NetBird test policy must be narrowed to the
   required operator flows.
 - Cloudflare Tunnel is an outbound connection to Caddy. It does not require
-  public SSH or direct public host ports.
+  public SSH or direct public host ports. The public-serving policy — topology,
+  headers, edge controls, caching, `www`, and cutover — is specified in
+  [05-public-serving.md](05-public-serving.md).
 
 ## Internal DNS and Routing
 

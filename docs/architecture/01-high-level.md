@@ -69,7 +69,9 @@ flowchart TB
   be scoped to required ports. A temporary broad NetBird peer policy remains
   to be narrowed; no public SSH or direct public host ports are used.
 - Cloudflare Tunnel provides intentional public ingress to Caddy. Private
-  administration sites are not published through the tunnel.
+  administration sites are not published through the tunnel. The public path
+  and its security posture are specified in
+  [05-public-serving.md](05-public-serving.md).
 - Application deployment targets the Debian host over NetBird/SSH. Container
   runtime selection for application workloads remains subject to firewall
   review.
