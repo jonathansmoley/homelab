@@ -1,9 +1,11 @@
 # ADR 0001: Platform direction after the 2026-12 review
 
-- **Status:** Accepted
+- **Status:** Accepted, partially superseded by
+  [ADR 0002](0002-portfolio-first-public-serving.md) — specifically decision
+  13's "portfolio stays on the Worker" clause and the immediate sequencing.
 - **Date:** 2026-12-07
 - **Deciders:** jsmoley
-- **Tracking:** Wayfinder map [#1](https://github.com/JT2M0L3Y/homelab/issues/1)
+- **Tracking:** Wayfinder map [#1](https://github.com/jonathansmoley/homelab/issues/1)
 
 ## Context
 

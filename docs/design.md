@@ -3,11 +3,12 @@
 **Project:** Self-Hosted Developer Platform
 **Status:** Superseded pending rewrite — see note below.
 
-> **Note (2026-12-07):** this document lags the live host in both directions and
+> **Note (2026-12-08):** this document lags the live host in both directions and
 > is scheduled for replacement. The decisions that supersede it live in
-> [`decisions/0001-platform-direction.md`](decisions/0001-platform-direction.md);
-> the rewrite is tracked on the
-> [wayfinder map #1](https://github.com/JT2M0L3Y/homelab/issues/1).
+> [`decisions/0001-platform-direction.md`](decisions/0001-platform-direction.md)
+> and [`decisions/0002-portfolio-first-public-serving.md`](decisions/0002-portfolio-first-public-serving.md).
+> The current milestone is serving the portfolio publicly; the rewrite is tracked
+> on the [wayfinder map #1](https://github.com/jonathansmoley/homelab/issues/1).
 
 ---
 

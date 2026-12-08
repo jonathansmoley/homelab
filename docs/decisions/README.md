@@ -14,4 +14,5 @@ One record per decision that should stay stable while implementation moves.
 
 | Record | Decision | Status |
 |--------|----------|--------|
-| [0001](0001-platform-direction.md) | Platform direction after the 2026-12 review | Accepted |
+| [0001](0001-platform-direction.md) | Platform direction after the 2026-12 review | Accepted, partially superseded |
+| [0002](0002-portfolio-first-public-serving.md) | Portfolio-first public serving | Accepted |

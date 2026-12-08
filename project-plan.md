@@ -1,11 +1,13 @@
 # Self-Hosted Developer Platform
 
-> **Note (2026-12-07):** the scope and schedule below predate the December 2026
+> **Note (2026-12-08):** the scope and schedule below predate the December 2026
 > direction review and no longer hold. See
+> [`docs/decisions/0002-portfolio-first-public-serving.md`](docs/decisions/0002-portfolio-first-public-serving.md)
+> for the current milestone and
 > [`docs/decisions/0001-platform-direction.md`](docs/decisions/0001-platform-direction.md)
-> for the current decisions, and the
-> [wayfinder map #1](https://github.com/JT2M0L3Y/homelab/issues/1) for the plan
-> that replaces this one.
+> for the platform direction. The
+> [wayfinder map #1](https://github.com/jonathansmoley/homelab/issues/1) holds
+> the plan that replaces this one.
 
 ## Project Overview
 
