@@ -1,7 +1,13 @@
 # Technical Design Document
 
 **Project:** Self-Hosted Developer Platform
-**Status:** In progress
+**Status:** Superseded pending rewrite — see note below.
+
+> **Note (2026-12-07):** this document lags the live host in both directions and
+> is scheduled for replacement. The decisions that supersede it live in
+> [`decisions/0001-platform-direction.md`](decisions/0001-platform-direction.md);
+> the rewrite is tracked on the
+> [wayfinder map #1](https://github.com/JT2M0L3Y/homelab/issues/1).
 
 ---
 

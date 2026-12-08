@@ -1,5 +1,12 @@
 # Self-Hosted Developer Platform
 
+> **Note (2026-12-07):** the scope and schedule below predate the December 2026
+> direction review and no longer hold. See
+> [`docs/decisions/0001-platform-direction.md`](docs/decisions/0001-platform-direction.md)
+> for the current decisions, and the
+> [wayfinder map #1](https://github.com/JT2M0L3Y/homelab/issues/1) for the plan
+> that replaces this one.
+
 ## Project Overview
 
 ### Objective
