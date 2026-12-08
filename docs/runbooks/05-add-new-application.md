@@ -1,7 +1,7 @@
 # Runbook: Add New Application
 
 **ID:** RB-005  
-**Last Updated:** 2026-11-11
+**Last Updated:** 2026-12-07
 **Owner:** Platform operator
 **Last Tested:** Not yet tested
 
@@ -17,7 +17,7 @@ Onboard a new application onto the platform in a consistent, secure, and observa
 
 ## Prerequisites
 
-- Access to Proxmox and ability to create/manage a project environment
+- NetBird connectivity and authorized SSH access to the Debian host
 - Ability to create OpenBao secrets and policies
 - Ability to update host Caddy configuration and AdGuard DNS
 - GitHub repository (or decision to place the code somewhere)
@@ -26,11 +26,9 @@ Onboard a new application onto the platform in a consistent, secure, and observa
 ## Procedure
 
 1. **Decide placement**
-   - Use a Proxmox project environment that can be created and removed
-     independently.
-   - Default to a VM for Docker-based workloads; use an LXC only when a nested
-     container runtime is not required.
-   - Record the decision (future ADR or note in design.md).
+   - Choose a native systemd service or an approved host container runtime.
+   - Record the service user, runtime, ports, bind addresses, persistent paths,
+     and resource limits in the deployment notes.
 
 2. **Prepare secrets**
    - Create the necessary secret paths in OpenBao.
@@ -43,22 +41,24 @@ Onboard a new application onto the platform in a consistent, secure, and observa
    - Apply any required schema / migrations.
 
 4. **Install and configure**
-   - Build and run the workload with Docker in the project VM.
+   - Install and run the workload directly on the Debian host using its
+     documented service manager/runtime.
    - Keep service configuration and persistent data in documented locations.
    - Define how configuration and secrets are injected.
    - Add health-check endpoint if missing.
 
 5. **Networking & exposure**
-   - Add internal DNS record(s) if useful (`newapp.internal`).
+   - Use the existing `*.internal` rewrite for internal name resolution; add a
+     per-name DNS record only if the wildcard behavior is intentionally changed.
    - Update Caddy if the application should be publicly reachable.
-   - Attach the environment to the selected private dev or prod network.
-   - Use host firewall rules to preserve LAN isolation and NetBird policies to
-     restrict remote access.
+   - Bind only to loopback unless a specific network listener is required.
+   - Add a Caddy site only when HTTPS access is intended.
+   - Keep local-LAN ingress denied; scope NetBird policy and host firewall
+     rules to the required peer, listener, and port.
 
 6. **CI/CD**
    - Add or extend a GitHub Actions workflow using NetBird for private
-     connectivity, the Proxmox API for environment lifecycle, and a scoped
-     deployment path to the project VM.
+     connectivity and scoped SSH deployment to the host.
    - Test a full deploy.
 
 7. **Observability**
@@ -73,7 +73,7 @@ Onboard a new application onto the platform in a consistent, secure, and observa
 
 ## Verification
 
-- [ ] Application deploys cleanly into its project environment via CI/CD
+- [ ] Application deploys cleanly to the host via CI/CD
 - [ ] Secrets are fetched from OpenBao (no plaintext in the image or repo)
 - [ ] Database connectivity works (if applicable)
 - [ ] Public or internal URL responds correctly
@@ -83,7 +83,7 @@ Onboard a new application onto the platform in a consistent, secure, and observa
 
 ## Rollback
 
-- Stop and remove the project environment when it is no longer needed.
+- Stop and disable the application service when it is no longer needed.
 - Remove Caddy site blocks and DNS records.
 - Drop the database user/database if it was created solely for this app.
 - Delete or disable the OpenBao policy and secrets.

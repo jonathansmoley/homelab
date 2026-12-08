@@ -6,127 +6,86 @@
 flowchart LR
     Internet((Internet))
     CF[Cloudflare]
-    LAN[Local LAN<br/>vmbr0]
+    LAN[Local LAN]
     NBPeers[Authorized NetBird peers]
     NBMgmt[NetBird hosted management]
 
-    subgraph Host["Debian / Proxmox Host"]
-        Firewall[nftables<br/>LAN access default drop]
-        NAT[Outbound NAT<br/>project networks → internet]
-        Peer[NetBird peer / subnet router]
-        Tunnel[Cloudflare Tunnel service]
-        Caddy[Caddy service]
-        AdGuard[AdGuard Home service]
-
-        subgraph Core["Other systemd-managed host services"]
-            Bao[OpenBao]
-            PG[PostgreSQL]
-            Observability[Prometheus / Grafana / Loki]
-        end
-
-        subgraph DevNet["Private dev network"]
-            Dev[Development VMs]
-        end
-        subgraph ProdNet["Private prod network"]
-            Project[Project / portfolio VMs]
-            Test[Temporary test environments]
-        end
+    subgraph Host["Bare-metal Debian host"]
+        Firewall[nftables - LAN ingress denied]
+        Peer[NetBird peer / route advertiser]
+        DNS[AdGuard Home DNS]
+        Proxy[Caddy - internal TLS]
+        Tunnel[Cloudflare Tunnel]
+        Services[Loopback-bound host services]
     end
 
-    LAN --- Firewall
     NBPeers <--> NBMgmt
     NBMgmt -. peer coordination .-> Peer
-    NBPeers -->|Authorized overlay route| Peer
-    Peer --> DevNet
-    Peer --> ProdNet
-    DevNet --> NAT
-    ProdNet --> NAT
-    NAT --> Internet
+    NBPeers -->|Split DNS + private route| DNS
+    NBPeers -->|HTTPS on approved interface| Proxy
+    Proxy -->|Loopback upstreams| Services
     Internet --> CF
-    CF -->|Tunnel ingress| Tunnel
-    Tunnel --> Caddy
+    CF -->|Established outbound tunnel| Tunnel
+    Tunnel --> Proxy
+    LAN -.->|Denied| Firewall
 ```
 
-- The Debian/Proxmox host uses `vmbr0` for the local LAN. Its address is
-  deployment-specific (`<LAN_HOST_IP>/<LAN_PREFIX>`).
-- Host systemd-managed services form the platform zone. Proxmox guests use separate
-  private networks for dev and prod. Their CIDRs, gateways, and guest
-  addresses are deployment-specific and must not overlap the LAN, NetBird
-  overlay/routes, other VPNs, or container networks used inside project guests.
-- Dev and prod can initially use internal Proxmox bridges/VNets without
-  physical VLAN tags; router/switch VLAN capability is not yet known.
-- Host `nftables` defaults to drop for local-LAN-initiated access to host
-  services and project networks. AdGuard Home listens on the private dev and
-  prod bridges only; no host-LAN DNS exception is enabled.
-- Host NAT allows project guests to make outbound internet connections for
-  package and image downloads; it does not allow LAN-initiated access.
-- Host `nftables` defaults to drop for forwarding between private zones and
-  permits only documented service flows. Dev cannot initiate connections to
-  prod.
-- The Debian host runs a NetBird peer using NetBird-hosted management and
-  advertises only the required project subnets. NetBird policies restrict
-  which peers can reach the host and guest addresses.
-- No public SSH or other host ports are exposed.
+- Debian 13 runs directly on bare metal; private bridge interfaces are used
+  for authorized DNS and routing paths.
+- The host's LAN interface is not an allowed service ingress path.
+- AdGuard Home DNS listens on the private bridge addresses only. It excludes
+  the LAN address and the address used by NetBird's local DNS forwarder.
+- NetBird advertises the required private route. Split DNS sends the
+  `internal` match domain to AdGuard over the authorized route.
+- AdGuard has a wildcard `*.internal` rewrite to the host's NetBird address.
+  Individual HTTPS names also require matching Caddy site blocks.
+- Caddy binds only to the approved NetBird and private bridge addresses;
+  internal sites use Caddy's internal CA and proxy to loopback services.
+- Host `nftables` denies local-LAN ingress and permits only explicitly
+  configured NetBird service traffic, including HTTPS to Caddy and DNS to
+  AdGuard. The current broad NetBird test policy must be narrowed to the
+  required operator flows.
+- Cloudflare Tunnel is an outbound connection to Caddy. It does not require
+  public SSH or direct public host ports.
 
 ## Internal DNS and Routing
 
 ```mermaid
 flowchart TB
-    LAN[Local LAN client]
     Remote[Authorized NetBird peer]
-    Dev[Dev environment]
-    Prod[Prod environment]
-    AGH[AdGuard Home<br/>systemd service · *.internal]
-    Caddy[Caddy<br/>systemd service · internal routing]
+    NB[NetBird split DNS: internal]
+    AGH[AdGuard DNS listeners on private bridges]
+    Wildcard[*.internal rewrite -> host NetBird address]
+    Caddy[Caddy internal HTTPS sites]
+    Ollama[Ollama loopback API]
+    Bao[OpenBao UI/API]
+    AGHUI[AdGuard web UI]
 
-    LAN -.->|No access| AGH
-    Remote -->|NetBird route + DNS| AGH
-    Dev -->|DNS| AGH
-    Prod -->|DNS| AGH
-    AGH -->|openbao.internal| Bao[OpenBao]
-    AGH -->|grafana.internal| Grafana[Grafana]
-    AGH -->|prometheus.internal| Prom[Prometheus]
-    AGH -->|app.internal / www.internal| Caddy
-    AGH -->|db.internal| PG[(PostgreSQL)]
-    Caddy -->|Internal routes| Dev
-    Caddy -->|Internal routes| Prod
+    Remote --> NB --> AGH
+    AGH --> Wildcard --> Caddy
+    Caddy --> Ollama
+    Caddy -. planned .-> Bao
+    Caddy -. planned .-> AGHUI
 ```
 
-AdGuard Home resolves internal names for project environments and, once routes
-and policies are configured, authorized NetBird peers. The host LAN is not an
-AdGuard client network and must not reach other host services or project guests.
-Guest-side DNS access remains to be tested. Caddy provides internal service
-routing; PostgreSQL should only be reachable by authorized clients.
+`ollama.internal` is the currently configured Caddy route. The wildcard DNS
+rewrite makes names resolve to the host's NetBird address, but each service
+still needs a Caddy site block and a loopback upstream. Add `openbao.internal`
+and `adguard.internal` only after verifying their UI/API listeners. The LAN is
+not an AdGuard client network.
 
-## Public Request Path
+## Firewall Policy
 
-```mermaid
-sequenceDiagram
-    participant User as Public User
-    participant CF as Cloudflare
-    participant Tunnel as Cloudflare Tunnel service
-    participant Caddy as Host Caddy service
-    participant App as Portfolio project VM (prod network)
-    participant OpenBao as Host OpenBao container
-    participant DB as Host PostgreSQL container
-
-    User->>CF: Request PORTFOLIO_DOMAIN
-    CF->>Tunnel: Route through established tunnel
-    Tunnel->>Caddy: Forward request
-    Caddy->>Caddy: Terminate public HTTPS
-    Caddy->>App: Proxy over project network
-    App->>OpenBao: Fetch secrets (if needed)
-    App->>DB: Query / write
-    DB-->>App: Result
-    App-->>Caddy: Response
-    Caddy-->>Tunnel: Response
-    Tunnel-->>CF: Return response
-    CF-->>User: Public response
-```
-
-The Tunnel originates from the host and forwards requests to Caddy. Caddy
-routes the portfolio request to its Proxmox project environment. No public
-ports are opened on the host.
+- Input policy is default-deny. Keep LAN ingress blocked.
+- Permit only documented NetBird source/destination ports, including DNS to
+  AdGuard and HTTPS to Caddy.
+- Do not infer access from DNS resolution: DNS names resolving to the NetBird
+  address do not grant route or firewall permission.
+- Keep admin APIs loopback-only unless there is a specific authorized client
+  path and a narrow firewall rule.
+- Make remote firewall changes with syntax validation, a fresh backup, a
+  tested timed rollback, and a second verified NetBird session. Do not stop or
+  restart firewall services as a shortcut.
 
 ## Management and Deployment Path
 
@@ -134,20 +93,19 @@ ports are opened on the host.
 sequenceDiagram
     participant Admin as Operator / GitHub Actions
     participant NB as NetBird hosted management
-    participant Host as Debian / Proxmox Host
-    participant VM as Project VM
+    participant Host as Debian host
+    participant App as Host application service
 
-    Admin->>NB: Authenticate / obtain peer configuration
-    Admin->>Host: Connect through NetBird overlay / subnet route
-    Admin->>Host: SSH or scoped Proxmox API
-    Host->>VM: Provision/manage via Proxmox
-    Admin->>VM: Deploy over authorized private route
+    Admin->>NB: Authenticate as authorized peer
+    Admin->>Host: Connect through NetBird
+    Admin->>Host: Deploy over scoped SSH
+    Host->>App: Start / verify systemd service
 ```
 
 ## Notes
 
-- NetBird replaces Tailscale for private remote access and subnet routing.
-- NetBird management is hosted; no self-hosted NetBird control-plane service is
-  planned.
-- Local LAN access to AdGuard and other host platform services is not enabled;
-  public access is through Cloudflare Tunnel and Caddy.
+- NetBird management is hosted; no self-hosted control plane is planned.
+- Local-LAN access to host services is denied. Public access, when intended,
+  is through Cloudflare Tunnel and an explicit Caddy route.
+- Keep actual host addresses, NetBird peer addresses, and device identities
+  in private operator configuration, not repository documentation.

@@ -5,67 +5,71 @@ flowchart TB
     Internet((Internet))
     Cloudflare[Cloudflare]
     NetBirdMgmt[NetBird hosted management]
-    Remote[Authorized remote peers]
+    Remote[Authorized NetBird peers]
     GH[GitHub]
     GHA[GitHub Actions]
 
-    subgraph Host["Debian / Proxmox Host · LAN_HOST_IP/LAN_PREFIX"]
-        Peer[NetBird peer / subnet router]
-        subgraph Core["Host services managed by systemd"]
+    subgraph Host["Bare-metal Debian 13 host"]
+        Peer[NetBird peer]
+        Firewall[nftables]
+        subgraph Core["Native systemd-managed services"]
             AdGuard[AdGuard Home]
             OpenBao[OpenBao]
-            Caddy[Caddy]
+            Ollama[Ollama]
+            Caddy[Caddy internal TLS proxy]
             PostgreSQL[(PostgreSQL)]
             Prometheus[Prometheus]
             Grafana[Grafana]
             Loki[Loki]
             Tunnel[Cloudflare Tunnel]
         end
-        Proxmox[Proxmox]
-        subgraph DevNet["Proxmox private dev network"]
-            Dev[Development environments]
-        end
-        subgraph ProdNet["Proxmox private prod network"]
-            Portfolio[Portfolio Docker workload]
-            Test[Short-lived test environments]
-        end
+        App[Host application workloads]
     end
 
     NetBirdMgmt -. peer coordination .-> Peer
-    NetBirdMgmt -. peer coordination .-> Remote
-    Remote -->|Authorized overlay route| Peer
-    Peer --> DevNet
-    Peer --> ProdNet
+    Remote -->|NetBird route and split DNS| Peer
     GH --> GHA
-    GHA -->|NetBird / Proxmox API / SSH| Host
-    Internet --> Cloudflare
-    Cloudflare -->|Tunnel ingress| Tunnel
+    GHA -->|NetBird / SSH| Host
+    Remote -->|HTTPS internal services| Caddy
+    Caddy -->|Loopback upstreams| Ollama
+    Caddy -. planned site .-> OpenBao
+    Caddy -. planned site .-> AdGuard
+    Caddy --> App
+    Cloudflare -->|Established tunnel| Tunnel
     Tunnel --> Caddy
-    Caddy --> Portfolio
-    Portfolio --> PostgreSQL
-    Portfolio -.->|Fetch secrets| OpenBao
+    App --> PostgreSQL
+    App -.->|Fetch secrets| OpenBao
     Prometheus --> Core
-    Prometheus --> DevNet
-    Prometheus --> ProdNet
+    Prometheus --> App
     Prometheus --> Grafana
     Loki --> Grafana
+    Firewall -. protects .-> Host
 ```
 
 ## Notes
 
-- Core services run directly on Debian and are managed by systemd, separate
-  from Proxmox-managed guests. Docker and Podman are deferred on the host for
-  now.
-- NetBird uses hosted management. The Debian host runs the peer and advertises
-  the authorized project subnet; remote peers access only what policy permits.
-- Host systemd services form the platform zone. Proxmox provides separate
-  private networks for dev and prod and is the quick-provisioning environment for project,
-  development, and test workloads. The portfolio is a prod workload.
-- Use Proxmox VMs for Docker-based project workloads; do not nest Docker inside
-  an LXC.
-- AdGuard Home provides internal DNS. Caddy handles internal routing and
-  receives public requests from the host's Cloudflare Tunnel.
-- The host firewall blocks local-LAN-initiated access to platform services and
-  project networks, except DNS to AdGuard Home on TCP/UDP 53. Forwarding
-  between project networks is denied unless explicitly allowed.
-- No public ports are opened on the host.
+- The host is bare-metal Debian 13 with no hypervisor layer.
+- Core services run natively under systemd. Ollama is bound to loopback with
+  Intel iGPU acceleration (`OLLAMA_VULKAN=1`, `OLLAMA_IGPU_ENABLE=1`) and
+  systemd resource limits. Its dedicated service user has render/video device
+  access.
+- AdGuard DNS listens on the private bridge addresses, not the LAN or the
+  NetBird local DNS listener. NetBird split DNS routes the `internal` domain
+  to AdGuard through the advertised private route.
+- AdGuard's wildcard `*.internal` rewrite points names at the host's NetBird
+  address. Caddy binds only to approved private addresses, uses its internal
+  CA, and proxies named services to loopback.
+- `ollama.internal` is configured. Caddy sites for `openbao.internal` and
+  `adguard.internal` are still to be added after confirming each service's
+  local UI/API listener.
+- Caddy starts after NetBird and binds only to the NetBird and private bridge
+  addresses. Its internal CA root certificate is trusted on the operator
+  workstation.
+- Host `nftables` denies local-LAN ingress. NetBird access is private and must
+  be scoped to required ports. A temporary broad NetBird peer policy remains
+  to be narrowed; no public SSH or direct public host ports are used.
+- Cloudflare Tunnel provides intentional public ingress to Caddy. Private
+  administration sites are not published through the tunnel.
+- Application deployment targets the Debian host over NetBird/SSH. Container
+  runtime selection for application workloads remains subject to firewall
+  review.

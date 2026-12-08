@@ -10,18 +10,17 @@ flowchart LR
     subgraph Pipeline["GitHub Actions Workflow"]
         Lint[Lint]
         Test[Test]
-        Build[Build Docker image]
+        Build[Build artifact]
         Connect[Authenticate to NetBird]
-        Provision[Provision / select Proxmox project VM]
-        Deploy[Deploy application]
+        Deploy[Deploy to Debian host]
         Verify[Health check]
     end
 
-    GHA --> Lint --> Test --> Build --> Connect --> Provision --> Deploy --> Verify
+    GHA --> Lint --> Test --> Build --> Connect --> Deploy --> Verify
     Connect -->|Private network| NB[NetBird hosted network]
-    NB --> Host[Debian / Proxmox Host]
-    Provision -->|Scoped API| PVE[Proxmox API]
-    Deploy -->|SSH / deployment mechanism| VM[Project VM]
+    NB --> Host[Bare-metal Debian host]
+    Deploy -->|Scoped SSH| Host
+    Host --> App[systemd service or approved workload]
 ```
 
 ## Portfolio Deployment Sequence
@@ -32,37 +31,34 @@ sequenceDiagram
     participant GH as GitHub
     participant GHA as GitHub Actions
     participant NB as NetBird hosted network
-    participant Host as Debian / Proxmox Host
-    participant PVE as Proxmox
-    participant VM as Portfolio project VM
+    participant Host as Debian host
     participant Caddy as Host Caddy service
-    participant App as Portfolio Docker workload
+    participant App as Host application
+    participant DB as Host PostgreSQL
+    participant Bao as Host OpenBao
 
     Dev->>GH: git push
     GH->>GHA: Trigger workflow
-    GHA->>GHA: Lint, test, build image
+    GHA->>GHA: Lint, test, build artifact
     GHA->>NB: Authenticate as authorized peer
     GHA->>Host: Connect over private network
-    GHA->>PVE: Provision/select project VM (scoped API)
-    GHA->>VM: Deploy Docker workload over private route
-    VM->>App: Start updated workload
-    App->>Caddy: Ready for internal proxy traffic
-    GHA->>VM: Health check
+    GHA->>Host: Deploy using scoped SSH
+    Host->>App: Start or restart systemd service
+    App->>DB: Query / write
+    App->>Bao: Fetch authorized secrets
+    Caddy->>App: Proxy application requests
+    GHA->>App: Health check
     GHA-->>GH: Workflow success / failure
 ```
 
 ## Notes
 
-- Core services are systemd-managed native services on the Debian host OS;
-  project workloads run in Proxmox-managed environments.
-- Docker and Podman are deferred on the host while the firewall design is
-  resolved. Docker may be used inside project VMs.
-- Use VMs for Docker-based project workloads rather than nesting Docker inside
-  LXCs.
+- Core services are native systemd-managed services on bare-metal Debian 13.
+- The portfolio runtime is not yet fixed; choose between native systemd and a
+  host container runtime only after reviewing firewall integration.
 - GitHub Actions uses NetBird for private connectivity and narrowly scoped
-  Proxmox/deployment credentials.
-- Proxmox provides quick provisioning for projects, development, and tests;
-  persistent project data must be backed up separately from disposable
-  environments.
+  SSH deployment credentials.
+- Keep secrets out of build artifacts and Git; retrieve runtime secrets from
+  OpenBao using a dedicated least-privilege identity.
 - The portfolio cut-over from its Cloudflare Worker has a separate rollback
   procedure.

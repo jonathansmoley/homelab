@@ -1,14 +1,14 @@
 # Runbook: Restore Backup
 
 **ID:** RB-003  
-**Last Updated:** 2026-11-11
+**Last Updated:** 2026-12-07
 **Owner:** Platform operator
 **Last Tested:** Not yet tested
 
 ## Purpose
 
-Restore host service data, Proxmox project environments, or PostgreSQL
-logical backups from a known-good backup.
+Restore host service data or PostgreSQL logical backups from a known-good
+backup.
 
 ## When to Use
 
@@ -19,8 +19,7 @@ logical backups from a known-good backup.
 
 ## Prerequisites
 
-- Access to the Proxmox host (or backup storage location)
-- Access to the Debian host and Proxmox management
+- Access to the Debian host and protected backup storage
 - Knowledge of the backup schedule and retention policy
 - Sufficient disk space for the restore operation
 - NetBird connectivity or local-console access
@@ -34,27 +33,18 @@ logical backups from a known-good backup.
    each database and write the dumps to the configured backup destination.
 3. Confirm the dump was created and is included in the backup retention policy.
 
-### B. Restore a Proxmox project environment
-
-1. Identify the correct Proxmox guest backup (date, VMID/CTID, storage).
-2. In Proxmox UI or CLI, restore the VM or LXC. Prefer a new ID if the existing
-   environment may be needed for investigation.
-3. Confirm network attachment to the project subnet and start the guest.
-4. Verify the workload and its connectivity to host core services.
-5. Update AdGuard DNS or Caddy upstream configuration if the guest address
-   changed.
-
-### C. Restore host core service data
+### B. Restore host core service data
 
 1. Locate the protected backup of the service's configuration and persistent
-   data, including any systemd unit overrides.
+   data, including systemd overrides, Caddy's internal CA state, and
+   service-specific application configuration.
 2. Stop the affected service with `systemctl` on the Debian host.
 3. Restore its configuration/data to the documented host paths and check
    ownership and permissions.
 4. Start the service with `systemctl` and verify its unit status and logs.
 5. Verify the service and its dependent workloads.
 
-### D. Restore PostgreSQL from logical backup (pg_dump)
+### C. Restore PostgreSQL from logical backup (pg_dump)
 
 1. Locate the desired dump file (protected backup storage).
 2. Stop or quiesce the application that uses the database.
@@ -65,10 +55,10 @@ logical backups from a known-good backup.
    # or
    psql -d <database> < backup.sql
    ```
-4. Restart the dependent application service in its project environment.
+4. Restart the dependent application service on the host.
 5. Verify data integrity and application functionality.
 
-### E. Restore OpenBao data (if applicable)
+### D. Restore OpenBao data (if applicable)
 
 1. Follow OpenBao’s documented recovery procedure for the storage backend in use.
 2. Have unseal / recovery keys available offline.
@@ -90,8 +80,8 @@ logical backups from a known-good backup.
 
 ## Related
 
-- Proxmox project-environment backup schedule
 - Host service configuration/data backup procedure
+- Protected Caddy internal CA backup (`/var/lib/caddy/`)
 - PostgreSQL `pg_dump` scripts / cron jobs
-- [RB-004 Recover Project Environment](04-recover-project-environment.md)
+- [RB-004 Recover Host Service](04-recover-host-service.md)
 - `docs/design.md` §8 Backup and Recovery

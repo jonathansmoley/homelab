@@ -4,19 +4,18 @@
 
 ### Objective
 
-Build a self-hosted developer platform on a Debian/Proxmox host that provides
-core services and a quick, disposable environment for developing, testing, and
-running projects.
+Build a self-hosted developer platform on a bare-metal Debian host. Run core
+services natively under systemd and use NetBird for private remote access.
 
 ### Primary Application
 
 The portfolio website proves the platform end-to-end.
 
 - **Current state:** Static site served by a Cloudflare Worker.
-- **Target state:** Dynamic application backed by the platform PostgreSQL
-  service and published through Cloudflare Tunnel and Caddy.
-- **Placement:** A Proxmox-managed project environment, separate from the
-  host-level core services.
+- **Target state:** Dynamic application backed by the host PostgreSQL service
+  and published through Cloudflare Tunnel and Caddy.
+- **Placement:** On the Debian host, isolated as a dedicated service or
+  application container once the host runtime and firewall policy are settled.
 
 ---
 
@@ -29,10 +28,9 @@ I should be able to demonstrate:
 - Internal DNS through AdGuard Home
 - Internal routing and HTTPS termination through Caddy
 - Public access through Cloudflare Tunnel
-- Proxmox environments that can be quickly created for projects, development,
-  and testing
-- A Docker-based portfolio deployment in a Proxmox project environment
-- CI/CD automation over NetBird and the Proxmox API/management path
+- Applications deployed directly on Debian as systemd services or approved
+  host-level containers
+- CI/CD automation over NetBird and SSH
 - Metrics collection (Prometheus)
 - Centralized logging (Loki)
 - Documentation and operational runbooks
@@ -42,34 +40,31 @@ I should be able to demonstrate:
 ## Target Architecture
 
 ```text
-Local LAN (vmbr0) ── Debian / Proxmox host
-                       ├── Host-level systemd-managed services
-                       │   ├── AdGuard Home
-                       │   ├── OpenBao
-                       │   ├── Caddy
-                       │   ├── PostgreSQL
-                       │   ├── Prometheus
-                       │   ├── Grafana
-                       │   ├── Loki
-                       │   └── Cloudflare Tunnel
-                       ├── NetBird peer / subnet router
-                       └── Proxmox
-                           ├── private dev network
-                           └── private prod network
+Internet ── Cloudflare Tunnel ── Caddy ── host applications
+                                  │
+NetBird peers ── NetBird route ──┼── Debian 13 host services
+                                  │   ├── AdGuard Home
+                                  │   ├── OpenBao
+                                  │   ├── Ollama
+                                  │   ├── PostgreSQL
+                                  │   ├── Prometheus / Grafana / Loki
+                                  │   └── application workloads
+                                  └── nftables (host firewall)
 
-NetBird hosted management coordinates authorized peers; the Debian host
-advertises required project subnets for private routing. AdGuard handles internal
-DNS; Caddy handles internal routing and public HTTPS ingress from Cloudflare
-Tunnel.
+AdGuard split DNS resolves *.internal to the host's NetBird address.
+NetBird-hosted management coordinates peers; the host advertises the required
+private route. Caddy binds only to approved private addresses and routes
+internal HTTPS names to loopback-bound services.
 
-GitHub Actions ── NetBird ── Debian/Proxmox host and project environments
+GitHub Actions ── NetBird ── Debian host (SSH/deployment)
 ```
 
-Core services run directly on the Debian host OS as systemd-managed services,
-not inside Proxmox-managed guests. Docker and Podman are deferred on the host
-while its firewall design is resolved. Proxmox remains the fast provisioning
-layer for isolated project workloads; Docker may be used inside project VMs,
-not nested in LXCs.
+Core services run directly on Debian under systemd. Ollama is loopback-only
+behind Caddy, running under a dedicated service user with Intel iGPU access and
+systemd resource limits. Caddy serves internal HTTPS over NetBird and the
+private bridge interfaces, while the host LAN is excluded. Its internal CA is
+trusted on the operator workstation. Application container use remains a
+separate decision and must fit the host firewall design.
 
 Detailed diagrams and the full technical design live in `docs/`.
 
@@ -79,18 +74,16 @@ Detailed diagrams and the full technical design live in `docs/`.
 
 ### Infrastructure
 
-#### Debian / Proxmox
+#### Debian host
 
-**Responsibilities:** Run native systemd-managed core services on the host OS
-and provide Proxmox-managed environments for projects, development, and testing.
+**Responsibilities:** Run the native systemd-managed platform services and
+host applications on bare-metal Debian.
 
 **Deliverables:**
-- Stable Debian/Proxmox host
-- Host systemd platform-service zone and separate Proxmox private networks for
-  dev and prod
-- Host `nftables` policy and outbound NAT for project environments
-- Documented Proxmox guest provisioning; reusable templates can be added later
-- Proxmox backups for project environments
+- Stable Debian 13 host with NetBird remote access
+- Host `nftables` policy that denies local-LAN ingress and permits only
+  documented NetBird service flows
+- Documented systemd service deployment and recovery
 - Protected backups for host service configuration, unit overrides, and data
 
 #### Host platform services
@@ -100,6 +93,7 @@ systemd:
 
 - AdGuard Home
 - OpenBao
+- Ollama
 - Caddy
 - PostgreSQL
 - Prometheus
@@ -109,20 +103,21 @@ systemd:
 
 Use service-specific users where supported, explicit listener addresses,
 documented configuration and data paths, and tested startup/backup procedures.
-Docker and Podman are not used on the host for now. Project VMs may use Docker
-for application workloads.
+Service web UIs bind to loopback and are exposed through Caddy only when
+explicitly configured. Ollama is bound to loopback with documented systemd
+resource limits and Intel iGPU acceleration.
 
 ### Remote Access
 
 #### NetBird
 
-**Responsibilities:** Private remote administration and access to the project
-networks.
+**Responsibilities:** Private remote administration and access to approved
+host services.
 
 **Requirements:**
 - Use current NetBird-hosted management/control plane
 - Install the NetBird peer on the Debian host
-- Advertise only required project subnets through the host
+- Advertise only the required private route through the host
 - Authorize the dev laptop as the operator peer; do not grant the desktop
   operator access unless explicitly needed
 - Replace broad/default access only after a narrower policy has been tested
@@ -132,21 +127,27 @@ networks.
 
 #### AdGuard Home
 
-**Responsibilities:** Internal DNS and service discovery for host services
-and project environments.
+**Responsibilities:** Split DNS and service discovery for authorized NetBird
+peers and host services.
 
 Example records:
 ```text
 openbao.internal
+adguard.internal
+ollama.internal
 grafana.internal
 prometheus.internal
 app.internal / www.internal
 db.internal
 ```
 
-AdGuard Home listens for project DNS on the private dev and prod bridges only.
-The host LAN is not an allowed DNS client network; local-LAN access to AdGuard,
-host services, and project networks is blocked.
+AdGuard DNS listens on the approved private host addresses, excluding the LAN
+and NetBird's local DNS listener address. NetBird split DNS sends the
+`internal` domain to AdGuard over an authorized private route. A wildcard DNS
+rewrite points `*.internal` to the host's NetBird address; Caddy site blocks
+must exist for each HTTPS service name. The current Caddy site is
+`ollama.internal`; OpenBao and AdGuard dashboard sites remain to be added
+after their local listener ports are confirmed.
 
 ### Reverse Proxy and Public Access
 
@@ -159,7 +160,8 @@ opened.
 #### Cloudflare Tunnel
 
 Runs as a systemd-managed host service and forwards public requests to Caddy.
-Caddy routes to the portfolio application in its Proxmox project environment.
+Caddy routes only deliberately published applications; internal management
+sites remain private to NetBird.
 
 ### Secrets Management
 
@@ -186,14 +188,13 @@ runtime.
 ### Observability
 
 #### Prometheus
-- Host service, Proxmox guest, and application metrics
+- Host and application metrics
 
 #### Grafana
-- Infrastructure, project environment, and portfolio dashboards
+- Host and portfolio dashboards
 
 #### Loki
-- Centralized logs from host services, project workloads, and project
-  environments
+- Centralized logs from host services and application workloads
 
 ---
 
@@ -203,11 +204,9 @@ runtime.
 
 **Migration path:**
 1. Keep the Cloudflare Worker live during development.
-2. Create a Proxmox project environment and deploy the dynamic application as
-   a Docker workload.
-3. Connect it to host PostgreSQL and OpenBao over the private network.
-4. Route public traffic from Cloudflare Tunnel through Caddy to the project
-   environment.
+2. Deploy the application on Debian using an explicitly chosen service runtime.
+3. Connect it to host PostgreSQL and OpenBao using scoped local credentials.
+4. Route public traffic from Cloudflare Tunnel through Caddy to the application.
 5. Document cut-over and rollback.
 
 ---
@@ -217,18 +216,17 @@ runtime.
 ### GitHub Actions Workflow
 
 ```text
-Push / PR → Lint → Test → Build Docker image
+Push / PR → Lint → Test → Build artifact
          → Authenticate/connect over NetBird
-         → Deploy to the project environment
+         → Deploy to Debian host
          → Health check
 ```
 
 **Primary path:** GitHub Actions joins the NetBird network and reaches the
-Proxmox host and authorized project subnet. Use the Proxmox API for environment
-lifecycle and SSH/appropriate deployment tooling for application rollout.
+Debian host over SSH for deployment.
 
-**Development:** Use the local workstation over NetBird and spin up isolated
-Proxmox environments as needed.
+**Development:** Use the local workstation over NetBird and develop/test
+applications on the host or in an explicitly selected local environment.
 
 ---
 
@@ -236,65 +234,54 @@ Proxmox environments as needed.
 
 ### Week 1: Foundation
 
-**Current baseline:** SSH and the Proxmox UI are reachable over NetBird;
-direct LAN reachability has not been tested with NetBird disconnected.
-Proxmox firewalling and the private dev/prod bridges are configured. AdGuard
-Home is running as a systemd service with DNS listeners on the private bridges
-and its admin UI on loopback. Host-originated DNS queries to both listeners
-succeed; guest-side DNS and egress tests are deferred until the first project
-guest. The host nftables input policy permits DNS on the private bridges but
-not `vmbr0`; forwarding permits guest egress through `vmbr0` while blocking
-RFC1918 destinations, and NAT covers both guest subnets. Inter-bridge
-forwarding remains blocked. Stale `vmbr1`, Tailscale, broad container-bridge,
-and obsolete NAT rules have been removed. The nftables systemd stop action
-flushes the complete ruleset, so do not stop or restart that service while
-Proxmox firewalling is active. Docker and Podman are not installed on the host.
+**Current baseline:** Bare-metal Debian 13 host, NetBird peer, and host
+`nftables` are in use. Local-LAN ingress is denied. Caddy HTTPS and AdGuard DNS
+are allowed only on their specified private/NetBird paths. NetBird split DNS
+sends `internal` queries to AdGuard over the advertised private route. AdGuard
+DNS binds only to the private bridge addresses. A wildcard `*.internal`
+rewrite points to the host's NetBird address. Caddy terminates internal TLS on
+approved private interfaces; the Ollama site is configured and verified from
+an authorized workstation. The temporary broad NetBird test policy must be
+narrowed to the documented operator access before this baseline is considered
+complete. Direct LAN isolation testing remains open.
 
-- [x] Debian and Proxmox are installed; `vmbr0` is configured
-- [x] Host NetBird peer is connected and SSH over NetBird works
-- [x] Keep `vmbr0` unchanged; configure separate private Proxmox networks for
-      dev and prod, with systemd-managed host services as the platform zone
-- [x] Inspect existing LAN, NetBird, and VPN routes for subnet overlap;
-      Docker and Podman are not installed on the host
-- [x] Configure host firewall policy and outbound NAT using a staged change
-      with a tested rollback path; guest-side tests are deferred until the
-      first project guest
-- [x] NetBird hosted management is in use
-- [x] Create and test scoped operator access for the dev laptop; desktop
-      access to SSH and the Proxmox UI is denied when the broad default policy
-      is disabled
-- [ ] Confirm SSH is key-only and not exposed through public port forwarding
-- [ ] Verify local-LAN isolation from a LAN-side test device with NetBird
-      disconnected
-- [x] Defer reusable Proxmox templates; not needed for this phase
-
-**Week 1 Deliverable:** Working host, a safe remote-access baseline, and a
-reviewed plan for private project networks. Guest templates are deferred.
+- [x] Install Debian 13 and configure NetBird remote access
+- [x] Configure host `nftables` with default-deny local-LAN ingress
+- [x] Configure AdGuard DNS listeners on private addresses, excluding LAN and
+      NetBird's own local DNS listener
+- [x] Configure NetBird split DNS and the `*.internal` rewrite
+- [x] Configure Caddy internal TLS and the Ollama reverse-proxy site
+- [ ] Replace temporary broad NetBird access with scoped rules for SSH, DNS,
+      and HTTPS
+- [ ] Verify LAN isolation from a LAN-side test device
 
 ### Week 2: Core Platform Services
 
 - [ ] Establish systemd service conventions, users, configuration/data paths,
       and recovery procedures for host services
-- [x] Install AdGuard Home as a host service and bind DNS to the private dev
-      and prod bridges, excluding the host LAN
-- [ ] Configure internal DNS records and verify DNS from a project guest
-- [ ] Install OpenBao as a host service and configure secret storage/recovery
+- [x] Install AdGuard Home, configure private DNS listeners and wildcard rewrite
+- [x] Install Caddy and configure internal TLS / Ollama proxy
+- [x] Install Ollama as a loopback-only systemd service
+- [x] Install OpenBao as a host service
+- [ ] Add `openbao.internal` and `adguard.internal` Caddy sites; confirm each
+      service's loopback UI/API listener and verify access over NetBird
+- [ ] Complete OpenBao initialization, offline recovery-key handling, and
+      service access policy
 - [ ] Install PostgreSQL on the host; configure multiple databases/roles and
       backups
-- [ ] Install Caddy as a host service for internal routes and HTTPS
 - [ ] Install Prometheus, Grafana, and Loki as host services
 - [ ] Install Cloudflare Tunnel as a host service to Caddy; verify no public
       host ports
-- [ ] Configure persistent host data and backup/restore procedures
+- [ ] Configure persistent host data and backup/restore procedures, including
+      Caddy internal CA and service overrides
 
 **Week 2 Deliverable:** Operational systemd-managed core services on the host.
 
 ### Week 3: Application and CI/CD
 
 - [ ] Configure GitHub Actions workflow and NetBird access
-- [ ] Create a Proxmox project environment for the portfolio
-- [ ] Build and deploy the portfolio as a Docker workload
-- [ ] Connect to PostgreSQL and OpenBao
+- [ ] Deploy the portfolio directly on the Debian host using an approved runtime
+- [ ] Connect the application to PostgreSQL and OpenBao with scoped credentials
 - [ ] Route public traffic through Cloudflare Tunnel and Caddy
 - [ ] Add application metrics and logs
 - [ ] Document Cloudflare Worker cut-over and rollback
@@ -305,7 +292,7 @@ reviewed plan for private project networks. Guest templates are deferred.
 
 - [ ] Finalize high-level, networking, deployment, and observability diagrams
 - [ ] Keep `docs/design.md` aligned with implementation decisions
-- [ ] Complete deploy, secrets, backup/restore, project-environment recovery,
+- [ ] Complete deploy, secrets, backup/restore, host service recovery,
       application onboarding, and portfolio cut-over runbooks
 - [ ] Prepare the project demonstration
 
@@ -326,21 +313,16 @@ reviewed plan for private project networks. Guest templates are deferred.
 
 ## Definition of Done
 
-- [ ] Core services run reliably as systemd-managed native services on the
-      Debian host OS; Docker/Podman remain deferred on the host
-- [ ] NetBird provides private access to the host and authorized project networks
-- [ ] Local LAN cannot access AdGuard, host management, or project networks;
+- [ ] Core services run reliably as systemd-managed native services on Debian
+- [ ] NetBird provides private access to authorized host services
+- [ ] Local LAN cannot access AdGuard or host management;
       verify from a LAN-side test device
-- [ ] Guest DNS and outbound internet access are verified from a project guest
-- [ ] Proxmox project environments can be quickly provisioned and recovered
 - [ ] Cloudflare Tunnel publishes the portfolio through Caddy without public
       host ports
-- [ ] Portfolio is functional, uses PostgreSQL, and retrieves secrets from
-      OpenBao
+- [ ] Portfolio is functional, uses PostgreSQL, and retrieves secrets from OpenBao
 - [ ] Metrics and logs appear in Grafana/Loki
 - [ ] CI/CD deploys over NetBird
-- [ ] Core service data and Proxmox project environments have documented
-      backups and restore procedures
+- [ ] Core service data has documented backups and tested restore procedures
 - [ ] Design docs, diagrams, and runbooks match the implementation
 
 ---

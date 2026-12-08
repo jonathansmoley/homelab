@@ -1,7 +1,7 @@
 # Runbook: Portfolio Cut-over / Rollback
 
 **ID:** RB-006  
-**Last Updated:** 2026-11-11
+**Last Updated:** 2026-12-07
 **Owner:** Platform operator
 **Last Tested:** Not yet tested
 
@@ -17,8 +17,8 @@ Safely move public traffic for the portfolio domain from the current Cloudflare 
 
 ## Prerequisites
 
-- Self-hosted portfolio site is deployed as a Docker workload in its Proxmox
-  project environment, healthy, and routed through host Caddy
+- Self-hosted portfolio site is deployed on Debian, healthy, and routed through
+  host Caddy
 - Database migrations (if any) have been applied and verified
 - Cloudflare DNS access
 - Ability to update Caddy and OpenBao if needed
@@ -45,8 +45,8 @@ Safely move public traffic for the portfolio domain from the current Cloudflare 
 3. **Update DNS**
    - Configure Cloudflare Tunnel to forward `<PORTFOLIO_DOMAIN>` (and its
      `www` hostname if used) to host Caddy.
-   - Ensure Caddy proxies to the portfolio project environment. Do not expose
-     public ports on the host.
+   - Ensure Caddy proxies to the host application. Do not expose direct public
+     ports on the host.
 
 4. **Monitor**
    - Watch Grafana, Loki, and real-user checks for errors, elevated latency, or 5xx responses.
@@ -54,7 +54,7 @@ Safely move public traffic for the portfolio domain from the current Cloudflare 
 
 5. **Stabilize**
    - Once traffic looks healthy for an agreed period (e.g., a few hours or a day), raise TTL back to normal.
-   - Document the exact time of cut-over and the commit/image that is live.
+   - Document the exact time of cut-over and the commit/release that is live.
 
 ### B. Rollback (Self-hosted → Cloudflare Worker)
 

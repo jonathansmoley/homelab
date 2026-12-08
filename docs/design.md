@@ -1,7 +1,7 @@
 # Technical Design Document
 
 **Project:** Self-Hosted Developer Platform
-**Status:** Planning / Draft
+**Status:** In progress
 
 ---
 
@@ -16,28 +16,26 @@
 
 ### Purpose
 
-Build a self-hosted developer platform on a Debian/Proxmox host. Core platform
-services are installed directly on the Debian host and managed by systemd,
-outside Proxmox guests. Docker and Podman are deferred on the host while the
-firewall design is resolved. Proxmox is the quick-provisioning environment for
-project, development, and testing workloads.
+Build a self-hosted developer platform on bare-metal Debian 13. Core services
+are installed directly on the host and managed by systemd. The Debian host is
+also the target for application workloads; any container runtime remains
+subject to firewall review.
 
 ### Primary Application
 
 The portfolio website demonstrates the platform end-to-end. The target is a
-dynamic application using host PostgreSQL and OpenBao, deployed as a Docker
-workload in a Proxmox-managed project environment and published through Caddy
-and Cloudflare Tunnel.
+dynamic application using host PostgreSQL and OpenBao, deployed on the Debian
+host and published through Caddy and Cloudflare Tunnel.
 
 ### Scope (MVP)
 
 In scope:
 
 - NetBird remote access and subnet routing
-- Host-level systemd-managed services: AdGuard Home, OpenBao, Caddy,
+- Host-level systemd-managed services: AdGuard Home, OpenBao, Ollama, Caddy,
   PostgreSQL, Prometheus, Grafana, Loki, and Cloudflare Tunnel
-- Proxmox project environments for development, testing, and project workloads
-- Internal DNS and routing; Cloudflare Tunnel public ingress
+- Host-based application development and deployment
+- Internal split DNS and routing; Cloudflare Tunnel public ingress
 - GitHub Actions CI/CD over NetBird
 - Metrics, centralized logging, backup and recovery documentation
 
@@ -54,14 +52,14 @@ Out of scope:
 
 | ID    | Requirement                                                                                                    | Priority |
 | ----- | -------------------------------------------------------------------------------------------------------------- | -------- |
-| FR-1  | Secure remote administration of the Debian/Proxmox host and authorized project environments without public SSH | Must     |
+| FR-1  | Secure remote administration of the Debian host without public SSH                                           | Must     |
 | FR-2  | Centralized secret storage and retrieval through OpenBao                                                       | Must     |
-| FR-3  | Internal DNS through AdGuard Home for core services and projects                                               | Must     |
+| FR-3  | Internal split DNS through AdGuard Home for host services and authorized peers                                    | Must     |
 | FR-4  | Internal routing through Caddy and public ingress through Cloudflare Tunnel                                    | Must     |
-| FR-5  | Quickly provision isolated Proxmox environments for projects, development, and testing                         | Must     |
-| FR-6  | Build, test, and deploy the portfolio as a Docker workload in a project environment                            | Must     |
-| FR-7  | Collect and visualize host-service, project, and application metrics                                            | Must     |
-| FR-8  | Aggregate platform and project logs                                                                            | Must     |
+| FR-5  | Deploy host applications through a documented, repeatable service lifecycle                                    | Must     |
+| FR-6  | Build, test, and deploy the portfolio on the Debian host                                                       | Must     |
+| FR-7  | Collect and visualize host-service and application metrics                                                     | Must     |
+| FR-8  | Aggregate platform and application logs                                                                       | Must     |
 | FR-9  | Persist portfolio data in PostgreSQL                                                                           | Must     |
 | FR-10 | Document and test backup, restore, and recovery procedures                                                     | Must     |
 
@@ -71,15 +69,14 @@ Out of scope:
 | ----- | --------------------------------------------------------------- | --------------------------------------------------- |
 | NFR-1 | Management access uses NetBird; no public SSH                   | NetBird-hosted management/control plane             |
 | NFR-2 | Secrets are not committed to Git                                | OpenBao is the source of truth                      |
-| NFR-3 | Services restart after host or guest reboot                     | systemd units; guest startup policy |
+| NFR-3 | Services restart after host reboot                               | systemd units |
 | NFR-4 | Documentation is sufficient to operate and recover the platform | Design, diagrams, and runbooks                      |
 | NFR-5 | Keep the MVP feasible for one operator                          | Prefer distro packages and simple systemd units      |
 
 ### Constraints
 
-- Single Debian/Proxmox host
-- Core services share the physical host with Proxmox but run on its
-  Debian host OS, not inside PVE-managed guests
+- Single bare-metal Debian 13 host
+- Core services and applications run on the Debian host OS
 - Limited hardware resources; measure and document them
 - A public domain, Cloudflare account, and GitHub account are available
 - The current portfolio is a static Cloudflare Worker; migration is deliberate
@@ -95,11 +92,12 @@ flowchart TB
     GH[GitHub]
     GHA[GitHub Actions]
 
-    subgraph Host["Debian / Proxmox Host · LAN_HOST_IP/LAN_PREFIX"]
-        NetBird[NetBird peer / subnet router]
+    subgraph Host["Bare-metal Debian 13 host"]
+        NetBird[NetBird peer / route advertiser]
         subgraph Core["Host services - systemd"]
             AGH[AdGuard Home]
             Bao[OpenBao]
+            Ollama[Ollama]
             Caddy[Caddy]
             PG[(PostgreSQL)]
             Prom[Prometheus]
@@ -107,32 +105,25 @@ flowchart TB
             Loki[Loki]
             Tunnel[Cloudflare Tunnel]
         end
-        PVE[Proxmox]
-        subgraph DevNet["Proxmox private dev network"]
-            Dev[Development environments]
-        end
-        subgraph ProdNet["Proxmox private prod network"]
-            Portfolio[Portfolio Docker workload]
-            Test[Short-lived test environments]
-        end
+        App[Host application workloads]
     end
 
     NB -. peer coordination .-> NetBird
     NB -. peer coordination .-> Remote
-    Remote -->|Authorized overlay route| NetBird
-    NetBird --> DevNet
-    NetBird --> ProdNet
+    Remote -->|Split DNS and HTTPS| NetBird
     GH --> GHA
-    GHA -->|NetBird / Proxmox API / SSH| Host
+    GHA -->|NetBird / SSH| Host
     Internet --> CF
     CF -->|Tunnel ingress| Tunnel
     Tunnel --> Caddy
-    Caddy --> Portfolio
-    Portfolio --> PG
-    Portfolio -.->|Fetch secrets| Bao
+    Caddy --> Ollama
+    Caddy --> Bao
+    Caddy --> AGH
+    Caddy --> App
+    App --> PG
+    App -.->|Fetch secrets| Bao
     Prom --> Core
-    Prom --> DevNet
-    Prom --> ProdNet
+    Prom --> App
     Prom --> Grafana
     Loki --> Grafana
 ```
@@ -141,25 +132,24 @@ flowchart TB
 
 | Component          | Location                    | Primary Responsibilities                                   |
 | ------------------ | --------------------------- | ---------------------------------------------------------- |
-| Debian / Proxmox   | Single physical host        | Host OS services and Proxmox project environment lifecycle |
-| NetBird peer       | Debian host                 | Private remote access and route advertisement for authorized project networks |
+| Debian host        | Single physical host        | Native platform services and application workload lifecycle |
+| NetBird peer       | Debian host                 | Private remote access and route advertisement for authorized peers |
 | NetBird management | NetBird-hosted              | Peer management and network coordination                   |
-| AdGuard Home       | Debian host / systemd       | Internal DNS on private dev/prod bridges; no host-LAN listener |
+| AdGuard Home       | Debian host / systemd       | Split DNS on private listeners; no host-LAN listener |
 | OpenBao            | Debian host / systemd       | Secret storage and credentials                             |
-| Caddy              | Debian host / systemd       | Internal routing and HTTPS termination                     |
+| Ollama             | Debian host / systemd       | Local inference API; loopback-only upstream                |
+| Caddy              | Debian host / systemd       | Internal HTTPS reverse proxy                               |
 | PostgreSQL         | Debian host / systemd       | Shared database service with multiple databases/roles      |
 | Prometheus         | Debian host / systemd       | Metrics collection and storage                             |
 | Grafana            | Debian host / systemd       | Dashboards and visualization                               |
 | Loki               | Debian host / systemd       | Log aggregation                                            |
 | Cloudflare Tunnel  | Debian host / systemd       | Public ingress to Caddy without public host ports          |
-| Portfolio          | Proxmox project environment | Docker workload demonstrating the platform                 |
+| Portfolio          | Debian host                 | Application demonstrating the platform                     |
 | GitHub Actions     | External                    | Build, test, and deployment automation                     |
 
-The core services are native host processes managed by systemd, not Docker
-containers or Proxmox guests. They form the platform service zone on Debian.
-Proxmox provides distinct private networks for dev and prod workloads.
-Proxmox-managed VMs may run Docker-based project workloads; LXCs may be used
-for quick environments that do not require a nested Docker runtime.
+The core services are native host processes managed by systemd. Ollama,
+OpenBao, and AdGuard admin interfaces are intended to remain bound to loopback
+behind Caddy. Caddy is exposed only on approved private interfaces.
 
 Detailed diagrams live in `docs/architecture/`.
 
@@ -167,42 +157,43 @@ Detailed diagrams live in `docs/architecture/`.
 
 ### Interfaces, Subnets, and Isolation
 
-- `vmbr0` is the current local-LAN connection and default route. Leave it and
-  its address unchanged while making changes remotely.
-- The Proxmox bridge is configured VLAN-aware, but the upstream router/switch
-  trunk and inter-VLAN firewall capability have not been verified. Do not
-  infer physical VLAN support from the Proxmox setting alone.
-- Bind host platform services only to the required host addresses; avoid
-  wildcard listeners where a service should not be reachable on every
-  interface. Create separate Proxmox private networks for dev and prod. These
-  need not use physical VLANs;
-  their CIDRs must be unique and not overlap the LAN, NetBird overlay/routes,
-  VPNs, or container networks used inside project guests.
-- Host `nftables` defaults to drop for local-LAN-initiated access to host
-  services and for forwarding between private networks. The sole LAN exception
-  is TCP/UDP port 53 to AdGuard Home.
-- Host firewall policy must explicitly control host-service listeners and
-  forwarding between private networks.
-- Do not stop or restart the nftables service casually: its configured stop
-  action flushes the complete ruleset. Make firewall changes in staged,
-  reversible steps.
-- Host NAT allows project environments to make outbound internet connections
-  for package and image downloads.
-- NetBird is installed on the Debian host and uses NetBird-hosted management.
-  The host advertises only required project subnets to authorized peers; final
-  routes and guest addressing remain to be finalized.
-- NetBird policies restrict remote peer access. No public SSH or management
-  ports are exposed.
+- Local-LAN ingress to host services is denied by host `nftables`.
+- Bind host platform services only to the required addresses; avoid wildcard
+  listeners where a service should not be reachable on every interface.
+- AdGuard DNS listens on the private bridge addresses, excluding LAN and the
+  NetBird local DNS listener address.
+- NetBird advertises the required private route and split DNS sends the
+  `internal` domain to AdGuard through that route.
+- A wildcard `*.internal` rewrite points to the host's NetBird address.
+  Caddy has a private HTTPS site for `ollama.internal`; additional names need
+  explicit Caddy sites and verified loopback upstreams.
+- Host `nftables` denies local-LAN ingress and permits only explicit NetBird
+  service flows. There is no LAN DNS exception.
+- Keep each service's listener and firewall allowance aligned; open no service
+  port until its authorized clients and route are documented.
+- Make remote firewall changes with syntax validation, a fresh backup, a
+  tested timed rollback, and a verified second NetBird session.
+- NetBird is installed on the Debian host and uses hosted management. It
+  advertises the private route required for DNS access.
+- Split DNS directs `internal` requests to AdGuard. Peer policies must be
+  scoped to approved DNS, SSH, and HTTPS access; temporary broad test policies
+  are not the target state.
+- No public SSH or direct public management ports are exposed.
 
 ### Internal DNS and Routing
 
-- AdGuard Home on the host resolves `*.internal` for project environments and
-  authorized NetBird peers through configured private routes. The host LAN is
-  not an allowed DNS client network.
-- Caddy on the host routes internal requests to host services and project
-  workloads. Example names include `openbao.internal`, `grafana.internal`,
-  `prometheus.internal`, `app.internal`, and `db.internal`.
-- LAN clients cannot reach AdGuard, host services, or project environments.
+- AdGuard's `*.internal` rewrite resolves names to the host's NetBird address
+  for authorized NetBird peers. The LAN is not an allowed DNS client network.
+- Caddy site blocks select the loopback upstream for each service.
+- `ollama.internal` is configured; `openbao.internal` and `adguard.internal`
+  still need Caddy sites after confirming the UI/API listener addresses.
+- When proxied, OpenBao should advertise its internal HTTPS URL so clients and
+  redirects do not fall back to a loopback or raw host address.
+- Keep each admin UI bound to loopback; confirm the actual listener before
+  configuring its Caddy upstream. Clients use Caddy over NetBird after its
+  site and policy are configured.
+- Caddy starts after NetBird and binds only to approved private interfaces.
+  The operator workstation trusts Caddy's internal CA root certificate.
 
 ### Zone Access Policy
 
@@ -211,40 +202,34 @@ workload:
 
 | Source | Destination | Permitted purpose |
 |--------|-------------|-------------------|
-| Local LAN | Host and project networks | No access |
-| NetBird admin peers | Debian host | SSH and Proxmox management, scoped to approved peers |
+| Local LAN | Debian host services | No access |
+| NetBird admin peers | Debian host | SSH, scoped to approved peers |
 | NetBird operator peers | Host platform services | Private UIs/APIs explicitly needed |
-| Dev environments | AdGuard | DNS |
-| Dev environments | OpenBao | Application-scoped secret retrieval |
-| Dev environments | PostgreSQL | Development database/role only, if needed |
-| Dev environments | Caddy | Internal routes and preview access, if needed |
-| Prod environments | AdGuard, OpenBao, PostgreSQL | DNS and application-scoped runtime access |
-| Host Caddy | Project workload | Configured reverse-proxy upstream only |
-| Host Prometheus | Host and project workloads | Metrics scrape ports only |
-| Project workloads | Host Loki | Log ingestion endpoint only |
-| Dev/prod environments | Internet | Outbound updates/downloads through host NAT |
+| NetBird peers | AdGuard | Split DNS over TCP/UDP 53 through approved route |
+| NetBird peers | Caddy | HTTPS to explicitly configured internal sites |
+| Caddy | Ollama; OpenBao and AdGuard UI after setup | Loopback reverse-proxy upstreams |
+| Host applications | OpenBao, PostgreSQL | Application-scoped local access |
+| Host Prometheus | Host services | Metrics scrape ports only |
 
-Dev must not reach prod. Project environments must not reach the Proxmox
-management API or host control interfaces. Local LAN clients must not initiate
-connections to AdGuard, the host, or project environments.
+These are intended flows; each must be confirmed against live listeners and
+firewall rules. Temporary broad NetBird access must be replaced with scoped
+policy before the design is considered complete.
 
 ### Public Exposure
 
 - Cloudflare Tunnel runs as a systemd-managed service on the Debian host and
   forwards public requests to Caddy. No public ports are opened on the host.
-- Caddy terminates public HTTPS and routes the portfolio hostname to the
-  portfolio workload in its Proxmox project environment.
+- Caddy terminates public HTTPS and routes only explicitly published host
+  applications.
 - Other services remain private unless intentionally published through Caddy.
 
 ### Traffic Flow Principles
 
-1. Local LAN → host and project networks: denied.
-2. Project environments → internet: outbound through host NAT.
-3. Remote administration → NetBird → host and explicitly authorized project
-   routes.
-4. Internal service access → AdGuard DNS and Caddy routing.
-5. Public client → Cloudflare Tunnel → host Caddy → project workload.
-6. GitHub Actions → NetBird → Proxmox API and authorized deployment targets.
+1. Local LAN → host services: denied.
+2. Authorized peer → NetBird split DNS → AdGuard.
+3. Authorized peer → NetBird HTTPS → Caddy → loopback service.
+4. Public client → Cloudflare Tunnel → Caddy → explicitly public application.
+5. GitHub Actions → NetBird → host SSH and authorized deployment targets.
 
 See [Networking & traffic flows](architecture/02-networking.md).
 
@@ -255,8 +240,8 @@ See [Networking & traffic flows](architecture/02-networking.md).
 - **Internet** → untrusted
 - **Cloudflare Tunnel** → public ingress to explicitly routed services
 - **NetBird peers** → authenticated private network; access limited by policy
-- **Local LAN** → no access to AdGuard, host services, or project networks
-- **Proxmox project environments** → isolated, disposable workloads
+- **Local LAN** → no access to host services
+- **NetBird peers** → scoped access to approved host services
 - **OpenBao** → root of trust for application secrets
 
 ### Key Controls
@@ -265,14 +250,14 @@ See [Networking & traffic flows](architecture/02-networking.md).
 | -------------------- | ---------------------------------------------------------------------------------------------------------- |
 | Remote access        | NetBird-hosted management, host peer, subnet route, and access policies                                    |
 | Secrets              | OpenBao; applications retrieve only required secrets                                                       |
-| Network segmentation | Separate Proxmox private networks, host `nftables`, outbound NAT, and NetBird policies |
+| Network segmentation | Host `nftables` and scoped NetBird policies |
 | Public exposure      | Cloudflare Tunnel to Caddy; no public host ports                                                           |
-| Least privilege      | Restrict service users, Proxmox API tokens, and service credentials                                         |
-| Recovery             | Protected host service config/data, Proxmox guest backups, PostgreSQL dumps, offline OpenBao recovery keys |
+| Least privilege      | Restrict service users, SSH deployment credentials, and service credentials                                |
+| Recovery             | Protected host service config/data, PostgreSQL dumps, offline OpenBao recovery keys                         |
 
-Co-locating platform services with Proxmox on one host is a deliberate MVP
-tradeoff: a host failure affects both core services and project environments.
-Protect host data and keep tested backups off-host where possible.
+Co-locating platform services and applications on one host is a deliberate
+MVP tradeoff: a host failure affects the whole platform. Protect host data
+and keep tested backups off-host where possible.
 
 ## 6. Deployment Strategy
 
@@ -280,62 +265,57 @@ Protect host data and keep tested backups off-host where possible.
 
 - Core platform services are installed directly on the Debian host and managed
   by systemd. Prefer Debian packages where suitable; use vendor packages or
-  binaries with documented systemd units otherwise. Host containers are
+  binaries with documented systemd units otherwise. Host containers remain
   deferred until the firewall design is revisited.
-- Project applications run in Proxmox-managed project environments and use
-  Docker initially where containerized deployment is useful.
-- The portfolio is a Docker workload in a Proxmox project VM. Avoid running
-  Docker inside an LXC; use a VM when Docker is needed.
-- Proxmox is used for quickly creating, cloning, testing, and removing project
-  and development environments; the former fixed `platform-core` / `apps` /
-  `dev` VM plan is not used.
+- Applications run directly on Debian under systemd or a separately approved
+  host container runtime.
+- The portfolio is deployed to the Debian host; its final runtime is still to
+  be selected.
 
 ### Core Service Lifecycle
 
 - Keep non-secret service configuration and unit overrides documented in the
-  platform repository; keep secrets out of Git.
+  platform repository; keep secrets and Caddy's CA private key out of Git.
 - Persist service state in documented host paths with service-appropriate
   ownership and permissions.
+- Back up Caddy's internal CA securely; operator workstations trust its root
+  certificate for private HTTPS sites.
 - Enable services at boot and document upgrade, rollback, and recovery steps.
-- Do not grant project workloads privileged host access.
+- Do not grant application workloads privileged host access.
 
 ### CI/CD
 
 ```text
 Push / PR
   → Lint and test
-  → Build Docker image
+  → Build deployment artifact
   → Authenticate to NetBird network
-  → Deploy to authorized Proxmox project VM
+  → Deploy to Debian host over SSH
   → Health check
 ```
 
-GitHub Actions uses NetBird for private network access and a scoped Proxmox API
-token and/or deployment SSH credentials. Select the least-privilege mechanism
-before enabling automation. Proxmox API is used to provision environments;
-application deployment targets the selected project VM.
+GitHub Actions uses NetBird for private network access and scoped deployment
+SSH credentials. Do not add a persistent self-hosted runner until there is an
+operational need and an explicit threat model.
 
 ### Application Lifecycle
 
-- Portfolio source and Docker image are built through CI.
+- Portfolio source and deployment artifact are built through CI.
 - Runtime configuration and secrets come from OpenBao.
-- Caddy routes traffic to the current project environment.
-- Rollback redeploys a known-good image/environment and, when needed, restores
-  PostgreSQL data.
+- Caddy routes traffic to the host application.
+- Rollback restores a known-good release and, when needed, PostgreSQL data.
 
 ## 7. Observability
 
 ### Metrics
 
-Prometheus collects Debian host-service, Proxmox guest, and application
-metrics, including Docker workloads in project VMs. Grafana dashboards cover
-host health, project environments, and portfolio performance.
+Prometheus collects Debian host-service and application metrics. Grafana
+dashboards cover host health and portfolio performance.
 
 ### Logging
 
-Loki aggregates host systemd journal logs and project application logs,
-including container logs from project VMs. Avoid shipping secrets or sensitive
-payloads in logs.
+Loki aggregates host systemd journal logs and application logs. Avoid shipping
+secrets or sensitive payloads in logs.
 
 ### Principles
 
@@ -349,24 +329,26 @@ payloads in logs.
 
 - Back up host service configuration, systemd unit overrides, and persistent
   data to protected storage.
+- Include `/etc/caddy/Caddyfile`, Caddy service overrides, the Caddy internal
+  CA state under `/var/lib/caddy/`, and service-specific overrides such as the
+  Ollama systemd drop-in. Keep CA private keys and secret-bearing configs
+  protected and out of Git.
+- Ollama runs as its dedicated service user with Intel iGPU access. Its
+  systemd drop-in caps memory at 8 GiB, disables service swap, limits loaded
+  models and parallel requests to one, and enables the configured Vulkan,
+  iGPU, flash-attention, quantized KV-cache, and context settings. The drop-in
+  is `/etc/systemd/system/ollama.service.d/override.conf`.
 - PostgreSQL logical backups use `pg_dump` against the host PostgreSQL service.
 - Store OpenBao unseal/recovery keys offline and back up its storage data
   according to the selected backend's recovery procedure.
-
-### Proxmox Project Environments
-
-- Back up important project VMs with Proxmox backup tooling; disposable
-  development/test environments may be recreated as needed. Reusable templates
-  are deferred until they are useful.
-- Keep project data that must survive guest rebuilds on protected storage or
-  in host PostgreSQL backups.
 
 ### Recovery Objectives
 
 - Restore core host services and their persistent data after host-level
   service or data failure.
 - Restore PostgreSQL to a known-good state.
-- Recreate a project environment and redeploy its application from source/image.
+- Restore the Debian host services and redeploy applications from source or
+  verified artifacts.
 
 Every procedure must have a corresponding runbook and be tested.
 
@@ -374,22 +356,19 @@ Every procedure must have a corresponding runbook and be tested.
 
 | Decision               | Chosen Approach                                       | Alternatives Considered                   | Rationale                                                            |
 | ---------------------- | ----------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------- |
-| Remote access          | NetBird-hosted management with host peer/subnet route | Tailscale, self-hosted NetBird management | Selected NetBird; hosted management avoids operating a control plane |
-| Core service placement | Native systemd-managed services on Debian host       | Dedicated core VM / LXC per service       | Simple initial deployment, separate from PVE guests                  |
-| Project isolation      | Proxmox quick-provisioned environments                | Fixed three-VM topology                   | Supports disposable project, development, and test workloads         |
-| Host container runtime | Deferred while firewall design is resolved           | Docker or Podman on the host              | Avoid a second host container firewall manager for now               |
-| Project workload       | Docker in Proxmox VMs when useful                     | Native guest services                    | Disposable environments can use containers without nesting in LXCs   |
+| Remote access          | NetBird-hosted management with split DNS             | Tailscale, self-hosted NetBird management | Hosted management avoids operating a control plane |
+| Service placement      | Native systemd-managed services on Debian host        | Containers / separate service host         | Simple initial deployment with explicit listeners                    |
+| Host container runtime | Deferred pending firewall review                     | Docker or Podman on the host              | Avoid unmanaged firewall interactions                                |
 | Reverse proxy          | Caddy                                                 | Traefik, Nginx                            | Internal routing and HTTPS with simple configuration                 |
 | Public ingress         | Cloudflare Tunnel → Caddy                             | Public host ports                         | No inbound public host ports                                         |
 | Secrets                | OpenBao                                               | Vault, plain files, cloud secret managers | Self-hosted secret store                                             |
 | DNS                    | AdGuard Home                                          | CoreDNS, dnsmasq                          | Internal DNS and service discovery                                   |
-| Database               | Host PostgreSQL system service                        | One database per project                  | Shared instance with separate databases/roles for MVP                |
+| Database               | Host PostgreSQL system service                        | Separate database server                  | Shared instance with separate databases/roles for MVP                |
 
 ## 10. Operational Model
 
 - Single operator
-- Create Proxmox project environments as needed; reusable templates are
-  deferred for now.
+- Deploy host services through reviewed, repeatable procedures.
 - Update core systemd-managed services through reviewed configuration and
   repeatable deployment steps.
 - Every service must document monitoring, secret handling, network exposure,
@@ -397,7 +376,8 @@ Every procedure must have a corresponding runbook and be tested.
 
 ## 11. Future Work
 
-- Infrastructure-as-code and automated guest provisioning
+- Ansible for idempotent host configuration after service state stabilizes
+- Infrastructure-as-code, if host or network resource management later needs it
 - High availability or multi-node services
 - More advanced environment promotion workflows
 - NetBird self-hosted management, if hosted management is no longer desired
@@ -407,18 +387,14 @@ Every procedure must have a corresponding runbook and be tested.
 ## 12. Definition of Done
 
 - [ ] Core services run reliably as systemd-managed native services on Debian
-      host OS; host Docker/Podman remain deferred for now
-- [ ] NetBird provides authorized remote access and routes to project
-      environments
-- [ ] Local LAN cannot reach AdGuard, host management, or project networks;
+- [ ] NetBird provides authorized remote access and split DNS to host services
+- [ ] Local LAN cannot reach AdGuard or host management;
       verify from a LAN-side test device
-- [ ] Proxmox project environments can be created and removed quickly
 - [ ] Cloudflare Tunnel reaches Caddy without public host ports
 - [ ] Portfolio is public, uses PostgreSQL, and retrieves secrets from OpenBao
 - [ ] Metrics and logs appear in Grafana/Loki
 - [ ] CI/CD deploys over NetBird
-- [ ] Host service data and project environment recovery are documented and
-      tested
+- [ ] Host service data recovery is documented and tested
 - [ ] Design, diagrams, and runbooks match the implementation
 
 ## Appendix A – Related Documents
