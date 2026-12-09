@@ -48,6 +48,7 @@ How to undo or recover if something goes wrong.
 | RB-004 | Recover Host Service | [04-recover-host-service.md](04-recover-host-service.md) |
 | RB-005 | Add New Application | [05-add-new-application.md](05-add-new-application.md) |
 | RB-006 | Portfolio Cut-over / Rollback | [06-portfolio-cutover-rollback.md](06-portfolio-cutover-rollback.md) |
+| RB-007 | Cloudflare Tunnel | [07-cloudflare-tunnel.md](07-cloudflare-tunnel.md) |
 
 ## Principles
 

@@ -202,10 +202,11 @@ repo.
 
 ## Cutover and rollback
 
-Today the apex is a Cloudflare Worker **Custom Domain**, attached by
-`wrangler deploy --domain`, which owns the DNS binding. There is no tunnel, and
-`www` has no record. Cutover is therefore a binding swap, not a DNS-only
-change.
+The apex is still a Cloudflare Worker **Custom Domain**, attached by
+`wrangler deploy --domain`, which owns the DNS binding. A locally-managed tunnel
+now terminates on the host and routes the staging hostname; the apex and `www`
+do not point at it, and `www` has no record. Cutover is therefore a binding
+swap, not a DNS-only change.
 
 **Cutover**
 

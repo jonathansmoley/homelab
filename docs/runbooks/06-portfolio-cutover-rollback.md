@@ -1,7 +1,7 @@
 # Runbook: Portfolio Cut-over / Rollback
 
 **ID:** RB-006\
-**Last Updated:** 2026-12-08\
+**Last Updated:** 2026-12-09\
 **Owner:** Platform operator\
 **Last Tested:** Not yet tested
 
@@ -25,6 +25,7 @@ DNS record. The tunnel hostname replaces that binding.
 
 - The self-hosted site is deployed, healthy, and served through host Caddy and
   the Cloudflare Tunnel
+- The tunnel is installed, connected, and staging is routed; see RB-007
 - The staging hostname has passed the external verification checklist in
   `docs/architecture/05-public-serving.md`
 - Cloudflare zone access to manage the Worker Custom Domain and DNS records
@@ -113,6 +114,7 @@ preconditions.
 
 - [Spec: Public Serving & Security Posture](../architecture/05-public-serving.md)
 - [ADR 0002: Portfolio-first public serving](../decisions/0002-portfolio-first-public-serving.md)
+- [RB-007 Cloudflare Tunnel](07-cloudflare-tunnel.md)
 - RB-001 Deploy Service
 - RB-004 Recover Host Service
 - Cloudflare dashboard: DNS, Workers, Tunnel, SSL/TLS
