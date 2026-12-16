@@ -6,7 +6,7 @@
 
 ## Destination
 
-`jonathansmoley.com` and `www.jonathansmoley.com` are served from the host
+`jonathansmoley.com` is served from the host
 through an outbound Cloudflare Tunnel to Caddy to an Astro Node SSR service.
 
 No public listener, no port forward, no origin certificate, no firewall change.
@@ -47,7 +47,7 @@ reach the overlay listener.
 
 | Zone | Reachable from | Names | TLS |
 |---|---|---|---|
-| Public | Internet, through the tunnel only | `jonathansmoley.com`, `www.jonathansmoley.com` | Cloudflare edge |
+| Public | Internet, through the tunnel only | `jonathansmoley.com` | Cloudflare edge |
 | Internal | Authorized NetBird peers | `*.internal` | Caddy internal CA |
 | Admin | Authorized NetBird peers | overlay address | SSH |
 
@@ -140,27 +140,12 @@ curl -sSI https://jonathansmoley.com/_astro/<hashed-asset>.js \
 Expect a `HIT` after a warm request and an `immutable` browser TTL for hashed
 assets. HTML must not be cached long enough to strand a deploy.
 
-## `www` and the canonical host
+## Canonical host
 
-The canonical host is the apex. `www.jonathansmoley.com` does not resolve today.
-
-- Add a proxied DNS record for `www` to the tunnel and include it in tunnel
-  ingress.
-- Caddy answers `www` with a permanent redirect to the apex, preserving path
-  and query:
-
-  ```
-  www.jonathansmoley.com {
-      redir https://jonathansmoley.com{uri} permanent
-  }
-  ```
-
-- Verify: `curl -sSI 'https://www.jonathansmoley.com/foo?x=1'` returns `301`
-  with `Location: https://jonathansmoley.com/foo?x=1`.
-
-Prefer the Caddy redirect over an edge redirect rule: the DNS shape stays
-uniform, the rule lives in Git, and there is one fewer dashboard setting to
-forget.
+The canonical (and only) public host is the apex `jonathansmoley.com`. `www`
+and staging hostnames are intentionally not served for now (single-layer
+cutover). They can be reintroduced later as explicit vhosts through the same
+tunnel/origin pattern.
 
 ## Logging and uptime
 
@@ -193,7 +178,6 @@ The host must remain unreachable except through the tunnel.
 ```sh
 nmap -Pn -p 22,80,443,8006,8080,4321 <WAN_IP>   # expect closed/filtered
 dig +short jonathansmoley.com                    # expect Cloudflare addresses only
-dig +short www.jonathansmoley.com                # expect Cloudflare addresses only
 dig +short ollama.internal                       # expect empty publicly
 ```
 
@@ -204,8 +188,8 @@ repo.
 
 The apex is still a Cloudflare Worker **Custom Domain**, attached by
 `wrangler deploy --domain`, which owns the DNS binding. A locally-managed tunnel
-now terminates on the host and routes the staging hostname; the apex and `www`
-do not point at it, and `www` has no record. Cutover is therefore a binding
+now terminates on the host and routes the apex hostname
+does not point at it. Cutover is therefore a binding
 swap, not a DNS-only change.
 
 **Cutover**
@@ -235,7 +219,6 @@ See [RB-006](../runbooks/06-portfolio-cutover-rollback.md).
 
 - [ ] `curl -sSI https://jonathansmoley.com` returns 200 with the header set.
 - [ ] Certificate valid, Cloudflare-issued, TLS below 1.2 refused.
-- [ ] `www` returns a 301 to the apex with path and query preserved.
 - [ ] Hashed assets are cached; HTML is not stranded by the cache.
 - [ ] A request burst is rate-limited.
 - [ ] No port on the WAN address is open.
