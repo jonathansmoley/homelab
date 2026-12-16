@@ -17,7 +17,7 @@ DNS record. The tunnel hostname replaces that binding.
 
 ## When to Use
 
-- Initial cutover once the self-hosted site is stable on the staging hostname
+- Initial cutover once the self-hosted site is verified on the apex through the tunnel (post-deploy)
 - Emergency rollback if the self-hosted site misbehaves after cutover
 - Planned maintenance that temporarily returns traffic to the Worker
 
@@ -25,14 +25,14 @@ DNS record. The tunnel hostname replaces that binding.
 
 - The self-hosted site is deployed, healthy, and served through host Caddy and
   the Cloudflare Tunnel
-- The tunnel is installed, connected, and staging is routed; see RB-007
-- The staging hostname has passed the external verification checklist in
+- The tunnel is installed, connected, and apex ingress is configured (DNS not yet cut over); see RB-007
+- The apex hostname has passed the external verification checklist in
   `docs/architecture/05-public-serving.md`
 - Cloudflare zone access to manage the Worker Custom Domain and DNS records
 - The live Worker version and its Custom Domain settings are recorded
 - Worker deploys are frozen; `main` is not deploying to the Worker
 - One external HTTPS uptime check is active, with a delivered test alert
-- The rollback below has been rehearsed on the staging hostname
+- The rollback below has been rehearsed (Worker re-attach confirmed)
 
 Database migrations, PostgreSQL backups, Grafana, and Loki are **not**
 prerequisites. The portfolio has no runtime state; content lives in Git. The
@@ -44,11 +44,11 @@ preconditions.
 ### A. Cutover (Worker → self-hosted)
 
 1. **Pre-flight**
-   - [ ] `https://<STAGING_HOST>` serves the self-hosted site correctly
+   - [ ] `https://jonathansmoley.com` (through tunnel / origin check) serves the self-hosted site correctly
    - [ ] Headers, TLS, hashed-asset caching, and rate limiting verified from
          outside the network
    - [ ] No port, port forward, A/AAAA record, or origin address exposes the host
-   - [ ] `www` redirect verified on the staging hostname
+   - [ ] (N/A for single-layer cutover) no `www`/staging hostname required
    - [ ] Worker version and Custom Domain settings recorded
    - [ ] Worker deploy workflow disabled or gated
    - [ ] Uptime check green
@@ -63,7 +63,7 @@ preconditions.
 
 4. **Attach the tunnel**
    - Create the proxied apex CNAME to `<tunnel-id>.cfargotunnel.com`.
-   - Confirm the tunnel ingress has the apex and `www` pointing at
+   - Confirm the tunnel ingress has the apex pointing at
      `http://127.0.0.1:8080`.
 
 5. **Verify the apex**
@@ -99,7 +99,7 @@ preconditions.
 - [ ] `https://jonathansmoley.com` resolves and serves the self-hosted site
 - [ ] Certificate valid and trusted
 - [ ] Header set matches `docs/architecture/05-public-serving.md`
-- [ ] `www` returns a 301 to the apex
+- [ ] (N/A) no `www` hostname in this cutover
 - [ ] No port open on the WAN address; `*.internal` does not resolve publicly
 - [ ] Uptime check green; no 5xx spike in Caddy access logs
 
@@ -107,7 +107,7 @@ preconditions.
 
 - [ ] The apex again serves the frozen Cloudflare Worker
 - [ ] The self-hosted site is not receiving public traffic, or is intentionally
-      reachable only for debugging
+      reachable only for debugging on loopback/tunnel
 - [ ] The tunnel and Caddy stay up for the next attempt
 
 ## Related
