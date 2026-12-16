@@ -3,7 +3,7 @@
 **ID:** RB-007  
 **Last Updated:** 2026-12-09  
 **Owner:** Platform operator  
-**Last Tested:** 2026-12-09 (staging route only; origin not yet live)
+**Last Tested:** 2026-12-09 (origin config documented; apex cutover pending)
 
 ## Purpose
 
