@@ -142,10 +142,7 @@ assets. HTML must not be cached long enough to strand a deploy.
 
 ## Canonical host
 
-The canonical (and only) public host is the apex `jonathansmoley.com`. `www`
-and staging hostnames are intentionally not served for now (single-layer
-cutover). They can be reintroduced later as explicit vhosts through the same
-tunnel/origin pattern.
+The canonical (and only) public host is the apex `jonathansmoley.com` (single-layer cutover).
 
 ## Logging and uptime
 
@@ -194,7 +191,7 @@ swap, not a DNS-only change.
 
 **Cutover**
 
-1. Verify the staging hostname through the same tunnel: content, headers, TLS,
+1. Verify the apex hostname through the same tunnel: content, headers, TLS,
    assets, cache, rate limit.
 2. Freeze Worker deploys and record the live Worker version.
 3. Detach the Worker custom domain from the apex; record the exact settings.

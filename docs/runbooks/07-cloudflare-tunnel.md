@@ -3,7 +3,7 @@
 **ID:** RB-007  
 **Last Updated:** 2026-12-09  
 **Owner:** Platform operator  
-**Last Tested:** 2026-12-09 (staging route only; origin not yet live — update when apex is live)
+**Last Tested:** 2026-12-09 (staging route only; origin not yet live)
 
 ## Purpose
 
