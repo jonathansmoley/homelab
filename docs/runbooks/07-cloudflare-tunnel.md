@@ -3,7 +3,7 @@
 **ID:** RB-007  
 **Last Updated:** 2026-12-09  
 **Owner:** Platform operator  
-**Last Tested:** 2026-12-09 (staging route only; origin not yet live)
+**Last Tested:** 2026-12-09 (origin config documented; apex cutover pending)
 
 ## Purpose
 
@@ -135,11 +135,7 @@ no-autoupdate: true
 metrics: 127.0.0.1:20241
 
 ingress:
-  - hostname: staging.jonathansmoley.com
-    service: http://127.0.0.1:8080
   - hostname: jonathansmoley.com
-    service: http://127.0.0.1:8080
-  - hostname: www.jonathansmoley.com
     service: http://127.0.0.1:8080
   - service: http_status:404
 ```
@@ -152,7 +148,7 @@ Rules:
 - `http://` is correct for a loopback origin; the tunnel encrypts transport.
 - Ingress alone publish nothing. A hostname goes live only when its DNS route
   points at the tunnel.
-- Keeping the apex and `www` in ingress before cutover is safe. They stay on the
+- Keeping the apex in ingress before cutover is safe. It stays on the
   Worker until their DNS records are changed.
 
 Validate before starting:
@@ -161,7 +157,7 @@ Validate before starting:
 sudo chmod 600 /etc/cloudflared/config.yml
 sudo cloudflared tunnel --config /etc/cloudflared/config.yml ingress validate
 sudo cloudflared tunnel --config /etc/cloudflared/config.yml ingress rule \
-  https://staging.jonathansmoley.com/
+  https://jonathansmoley.com/
 ```
 
 The credentials JSON is the first intended SOPS/age migration target once the
@@ -216,16 +212,16 @@ If startup times out under `Type=notify`, change it to `Type=simple`,
 ### 6. Route DNS
 
 Route only the hostname that should serve now. For the #18 build that is the
-staging host:
+apex host:
 
 ```bash
-sudo cloudflared tunnel route dns <TUNNEL_NAME> staging.jonathansmoley.com
+sudo cloudflared tunnel route dns <TUNNEL_NAME> jonathansmoley.com
 ```
 
 This creates a proxied CNAME to `<TUNNEL_ID>.cfargotunnel.com`. Use
 `--overwrite-dns` only after confirming the existing record is expendable.
 
-Do not route the apex or `www` until RB-006 detaches the Worker Custom Domain.
+Do not route the apex until RB-006 detaches the Worker Custom Domain.
 The Worker owns the apex binding; creating a tunnel record first is the wrong
 order.
 
@@ -248,8 +244,8 @@ repository.
 systemctl is-enabled cloudflared
 systemctl is-active cloudflared
 sudo cloudflared tunnel info <TUNNEL_NAME>
-dig +short staging.jonathansmoley.com
-curl -sSI https://staging.jonathansmoley.com/ | sed -n '1,12p'
+dig +short jonathansmoley.com
+curl -sSI https://jonathansmoley.com/ | sed -n 1,12p
 sudo ss -ltnp | grep -E ':(20241|8080|4321)\b'
 ```
 
