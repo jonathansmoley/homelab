@@ -98,10 +98,9 @@ generated document, so it belongs to the application, not the edge.
 | `Access-Control-Allow-Origin` | Origin | absent unless an API needs it | `curl -sSI` |
 
 **CSP sequencing.** Astro and Svelte emit inline scripts and styles. Start with
-`Content-Security-Policy-Report-Only`, collect violations from the staging
-hostname, then enforce the narrowest policy that works. Do not ship an
+`Content-Security-Policy-Report-Only`, collect violations, then enforce the narrowest policy that works. Do not ship an
 enforcing policy held together by `'unsafe-inline'`. HSTS is enabled only after
-the staging hostname has been verified end to end, and never with `preload`.
+the apex hostname has been verified end to end, and never with `preload`.
 
 ## Edge controls
 
