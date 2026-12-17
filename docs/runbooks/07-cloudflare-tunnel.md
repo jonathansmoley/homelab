@@ -1,9 +1,9 @@
 # Runbook: Cloudflare Tunnel
 
 **ID:** RB-007  
-**Last Updated:** 2026-12-09  
+**Last Updated:** 2026-12-17  
 **Owner:** Platform operator  
-**Last Tested:** 2026-12-09 (origin config documented; apex cutover pending)
+**Last Tested:** 2026-12-17 (apex-only tunnel live; cutover complete; Worker retired)
 
 ## Purpose
 
