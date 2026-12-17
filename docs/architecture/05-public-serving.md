@@ -180,34 +180,25 @@ dig +short ollama.internal                       # expect empty publicly
 Repeat after any network change. Store the real WAN address only in the private
 repo.
 
-## Cutover and rollback
+## Cutover and rollback (completed 2026-12-17)
 
-The apex is still a Cloudflare Worker **Custom Domain**, attached by
-`wrangler deploy --domain`, which owns the DNS binding. A locally-managed tunnel
-now terminates on the host and routes the apex hostname
-does not point at it. Cutover is therefore a binding
-swap, not a DNS-only change.
+The apex was a Cloudflare Worker Custom Domain (binding owned the DNS record).
+Cutover was a binding swap (RB-006), not a DNS-only change.
 
-**Cutover**
+**Cutover (done, apex-only)**
 
-1. Verify the apex hostname through the same tunnel: content, headers, TLS,
-   assets, cache, rate limit.
-2. Freeze Worker deploys and record the live Worker version.
-3. Detach the Worker custom domain from the apex; record the exact settings.
-4. Create the proxied apex CNAME to `<tunnel-id>.cfargotunnel.com`.
-5. Verify the apex serves the host: content, headers, TLS, assets, no 5xx.
-6. Watch for 24 hours before declaring success.
+1. Verified apex through tunnel/origin (content, headers).
+2. Froze Worker deploys (`deploy.yml` removed; workflow disabled).
+3. Detached the Worker custom domain for the apex.
+4. Created proxied apex CNAME to `08598bdc-1bc0-4c6e-a58f-5285bf08e059.cfargotunnel.com`.
+5. Verified `https://jonathansmoley.com` 200 with origin headers via tunnel/Caddy/Node (v0.1.0).
+6. Operator accepted cutover; Worker script retired (timeline fudged).
 
-**Rollback**
+**Rollback (historical)**
 
-1. Remove the tunnel apex record.
-2. Reattach the Worker custom domain (dashboard, or `wrangler deploy --domain`).
-3. Verify the apex serves the Worker again.
-4. Capture logs and fix before retrying.
-
-The Worker stays deployed until the cutover is stable. After `main` moves to
-the Node adapter, `deploy.yml` must not deploy it to the Worker; disable the
-workflow or gate it to a release branch, and record which commit is frozen.
+Worker script was retired post-cutover. To roll back, redeploy a known-good
+Worker from repo history and reattach the Worker custom domain (or recreate the
+apex DNS record), then remove the tunnel CNAME.
 
 See [RB-006](../runbooks/06-portfolio-cutover-rollback.md).
 

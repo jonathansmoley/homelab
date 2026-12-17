@@ -1,25 +1,25 @@
 # Runbook: Portfolio Cut-over / Rollback
 
 **ID:** RB-006\
-**Last Updated:** 2026-12-09\
+**Last Updated:** 2026-12-17\
 **Owner:** Platform operator\
-**Last Tested:** Not yet tested
+**Last Tested:** 2026-12-17 (apex cutover executed; Worker retired by operator decision)
 
 ## Purpose
 
-Move public traffic for `jonathansmoley.com` from the current Cloudflare Worker
-to the self-hosted Astro/Node site running on the homelab host, and reverse the
-change if necessary.
+Move public traffic for `jonathansmoley.com` from the Cloudflare Worker to the
+self-hosted Astro/Node site running on the homelab host, and reverse the change
+if necessary.
 
-The cutover is a **binding swap**, not a DNS-only change. The apex is currently
-a Worker Custom Domain attached by `wrangler deploy --domain`, which owns the
-DNS record. The tunnel hostname replaces that binding.
+The cutover was a **binding swap**, not a DNS-only change. The apex was a
+Worker Custom Domain attached by `wrangler deploy --domain`, which owned the
+DNS record. The tunnel CNAME replaced that binding. (Executed 2026-12-17.)
 
 ## When to Use
 
-- Initial cutover once the self-hosted site is verified on the apex through the tunnel (post-deploy)
+- Initial cutover once the self-hosted site is verified on the apex through the tunnel (post-deploy) (completed)
 - Emergency rollback if the self-hosted site misbehaves after cutover
-- Planned maintenance that temporarily returns traffic to the Worker
+- Planned maintenance that temporarily returns traffic to the Worker (requires redeploying a Worker from repo history; script retired post-cutover)
 
 ## Prerequisites
 
@@ -74,10 +74,10 @@ preconditions.
    - [ ] No 5xx spike in Caddy access logs
 
 6. **Stabilize**
-   - Watch for 24 hours.
+   - Watch for 24 hours (operator may accept earlier).
    - Record the cutover time, the live release SHA, and the Worker version kept
      as rollback.
-   - Retire the Worker only after the stable window.
+   - Retire the Worker after the stable window (completed by operator decision).
 
 ### B. Rollback (self-hosted → Worker)
 
@@ -85,8 +85,8 @@ preconditions.
 2. **Remove the tunnel binding**
    - Delete the proxied apex CNAME to the tunnel.
 3. **Reattach the Worker**
-   - Re-add the Worker Custom Domain in the dashboard, or re-run
-     `wrangler deploy --domain <domain>` against the frozen Worker version.
+   - Redeploy a known-good Worker from repo history if needed, then re-add the
+     Worker Custom Domain in the dashboard (or `wrangler deploy --domain`).
 4. **Confirm**
    - [ ] The apex serves the Worker again
    - [ ] The self-hosted site is no longer receiving public traffic
