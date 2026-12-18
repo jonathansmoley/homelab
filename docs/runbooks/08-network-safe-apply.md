@@ -3,7 +3,7 @@
 **ID:** RB-008  
 **Last Updated:** 2026-12-18  
 **Owner:** Platform operator  
-**Last Tested:** 2026-12-18 (harmless labeled `nftables` rule; success-cancel and timed auto-revert paths)
+**Last Tested:** 2026-12-18 (harmless labeled `nftables` rule; success-cancel via a second verified session and 10-minute timed auto-revert both passed)
 
 ## Purpose
 
@@ -109,6 +109,18 @@ the revert to the journal. It does **not** flush the ruleset.
 - [ ] Journal contains the arm / cancel / revert event with the change id
 - [ ] No broad firewall rule or wildcard listener left behind
 - [ ] NetBird version still pinned
+
+### Test evidence (2026-12-18)
+
+- Success path: a harmless labeled rule was armed, cancelled from a second
+  verified session (ambrose → benedict), and `CONFIRM` was logged. The temporary
+  rule was then deleted by handle.
+- Auto-revert path: armed 08:49:30, reverted 08:59:30 by the 10-minute timer;
+  `REVERT ... deleted` was logged and `nft list ruleset` matched the pre-change
+  snapshot exactly.
+- The first auto-revert attempt failed because the helper omitted the table
+  name in its `nft` command. It was fixed before the passing retest; see
+  Rollback below.
 
 ## Rollback
 
