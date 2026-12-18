@@ -1,0 +1,124 @@
+# Runbook: Network Changes — Safe Apply & Break-Glass
+
+**ID:** RB-008  
+**Last Updated:** 2026-12-18  
+**Owner:** Platform operator  
+**Last Tested:** 2026-12-18 (harmless labeled `nftables` rule; success-cancel and timed auto-revert paths)
+
+## Purpose
+
+Make host network and firewall changes with a bounded blast radius: every
+change is labeled, armed with a dead-man timer, and automatically reverted
+unless confirmed from a second verified session. Provide a console path for
+the case where the overlay itself is the failure.
+
+This is stricter than application deploys. Network changes are **local /
+console operations only**. They are never dispatched through the self-hosted
+runner and never auto-applied from CI.
+
+## When to Use
+
+- Any `nftables` rule add, replace, or delete
+- Changes to NetBird DNS/resolver settings, routes, or interface bindings
+- Changes to AdGuard bind addresses or nameserver groups
+- sshd listen addresses or authentication changes
+- Any change that can cut off overlay access to the host
+
+## Prerequisites
+
+- Root shell on the host, or physical / hypervisor console access
+- A second verified session from a different authorized overlay peer
+- Root-only state directory: `/var/lib/homelab/network-deadman`
+- Helper: `/usr/local/sbin/homelab-network-deadman`
+- Templated units: `homelab-network-deadman@.service`, `homelab-network-deadman@.timer`
+- Current ruleset snapshot saved to a root-only file before the change
+- Syntax check available: `nft -c -f <file>`
+- NetBird version pin/hold in place (see §5)
+
+## Procedure
+
+### 1. Classify and freeze
+
+- [ ] Confirm the change is network-affecting; if yes, stay local/console.
+- [ ] Do not use `workflow_dispatch` or the runner for this change.
+- [ ] Record the start time and a unique change id, e.g. `dns-20261218-01`.
+
+### 2. Pre-flight
+
+1. Save the current ruleset to a root-only snapshot:
+   `nft list ruleset > /var/lib/homelab/network-deadman/<id>.ruleset`.
+2. Validate the intended change in check mode before applying:
+   `nft -c -f <change-file>`.
+3. Confirm overlay health from the second peer (`netbird status --detail`,
+   expected connected peer count). Do not proceed on a degraded overlay unless
+   you are on console.
+4. Confirm console access before touching DNS, routes, or sshd.
+
+### 3. Apply with the dead-man switch
+
+1. Add the change as a **labeled** rule, using a unique comment such as
+   `comment "homelab-deadman-<id>"`.
+2. Capture its handle:
+   `nft -a list chain inet homelab input | grep 'homelab-deadman-<id>'`.
+3. Store the handle in the root-only state directory.
+4. Arm the timer (default **10 minutes**):
+   `systemctl start homelab-network-deadman@<id>.timer`.
+5. Verify both the rule and the active timer before leaving the session.
+
+If the timer fires, the helper deletes that specific rule by handle and logs
+the revert to the journal. It does **not** flush the ruleset.
+
+### 4. Confirm from a second verified session
+
+1. Connect from a different authorized overlay peer, or the console.
+2. Refresh sudo credentials in that session (`sudo -v`).
+3. Run the change-specific verification checks.
+4. Only then cancel the timer:
+   `systemctl stop homelab-network-deadman@<id>.timer`, and remove the state
+   file. Log the confirmation time.
+
+### 5. Pin NetBird when changing the overlay
+
+- Keep `netbird` and `netbird-ui` on the verified version.
+- Use an apt preference plus `apt-mark hold`; do not rely on repo pinning alone.
+- Leave unattended upgrades disabled.
+
+### 6. Break-glass (overlay unavailable or DNS lost)
+
+1. Use physical / hypervisor console, not the overlay.
+2. Stop the NetBird service to clear overlay DNS and routes:
+   `systemctl stop netbird.service`.
+3. Cancel any armed timer and delete the labeled rule by handle, or restore
+   the saved ruleset snapshot from the root-only path. Do not blindly flush
+   the ruleset.
+4. Verify host-local resolution and that management access is restored.
+5. Re-enable only after the change is understood; re-test from a second peer.
+
+## Verification
+
+- [ ] Before change: syntax check passed and ruleset snapshot saved
+- [ ] Labeled rule present with a captured handle
+- [ ] Dead-man timer active immediately after apply
+- [ ] Second verified session completed the change-specific checks
+- [ ] Either timer cancelled after confirmation, or rule auto-deleted on expiry
+- [ ] Journal contains the arm / cancel / revert event with the change id
+- [ ] No broad firewall rule or wildcard listener left behind
+- [ ] NetBird version still pinned
+
+## Rollback
+
+- Preferred: let the timer fire, or cancel then delete the labeled rule by
+  handle using the helper.
+- If the helper is unavailable, restore the pre-change ruleset snapshot from
+  the root-only path and verify with `nft list ruleset`.
+- If management access is lost, use the console path in §6 first; do not keep
+  retrying over the broken overlay.
+- Preserve the failed ruleset and journal excerpt for the post-incident note.
+
+## Related
+
+- [Host baseline & prune list](../architecture/06-host-baseline.md)
+- [RB-009: NetBird DNS / :53 migration](09-netbird-dns-migration.md)
+- [RB-004: Recover host service](04-recover-host-service.md)
+- [Networking & traffic flows](../architecture/02-networking.md)
+- [Dispatch runner model](../../../../provisioning/docs/dispatch-runner.md) — explicitly **not** used for network changes

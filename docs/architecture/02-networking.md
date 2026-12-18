@@ -76,6 +76,10 @@ still needs a Caddy site block and a loopback upstream. Add `openbao.internal`
 and `adguard.internal` only after verifying their UI/API listeners. The LAN is
 not an AdGuard client network.
 
+The proposed resolver move — NetBird to loopback, AdGuard to the overlay
+`:53` address — and its rollback are specified in
+[RB-009](../runbooks/09-netbird-dns-migration.md). It is not yet applied.
+
 ## Firewall Policy
 
 - Input policy is default-deny. Keep LAN ingress blocked.
@@ -86,8 +90,9 @@ not an AdGuard client network.
 - Keep admin APIs loopback-only unless there is a specific authorized client
   path and a narrow firewall rule.
 - Make remote firewall changes with syntax validation, a fresh backup, a
-  tested timed rollback, and a second verified NetBird session. Do not stop or
-  restart firewall services as a shortcut.
+  labeled timed rollback, and a verified second NetBird session. Follow
+  [RB-008](../runbooks/08-network-safe-apply.md); do not stop or restart
+  firewall services as a shortcut.
 
 ## Management and Deployment Path
 
@@ -111,3 +116,6 @@ sequenceDiagram
   is through Cloudflare Tunnel and an explicit Caddy route.
 - Keep actual host addresses, NetBird peer addresses, and device identities
   in private operator configuration, not repository documentation.
+- The current→target inventory of packages, units, listeners, and firewall
+  rules is in [06-host-baseline.md](06-host-baseline.md). It is a prune plan,
+  not an executed change.
