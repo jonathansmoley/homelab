@@ -31,6 +31,9 @@ runner and never auto-applied from CI.
 - Root-only state directory: `/var/lib/homelab/network-deadman`
 - Helper: `/usr/local/sbin/homelab-network-deadman`
 - Templated units: `homelab-network-deadman@.service`, `homelab-network-deadman@.timer`
+- The helper addresses the full `family table chain` tuple:
+  `nft -a list chain inet homelab input`; omitting the table name makes the
+  revert silently skip.
 - Current ruleset snapshot saved to a root-only file before the change
 - Syntax check available: `nft -c -f <file>`
 - NetBird version pin/hold in place (see §5)
@@ -115,6 +118,10 @@ the revert to the journal. It does **not** flush the ruleset.
   the root-only path and verify with `nft list ruleset`.
 - If management access is lost, use the console path in §6 first; do not keep
   retrying over the broken overlay.
+- If the journal shows `REVERT-SKIP` while the rule is still present, the
+  helper's handle lookup is wrong. Verify with
+  `nft -a list chain inet homelab input`; the helper must include the table
+  name between family and chain. Fix the helper before relying on it again.
 - Preserve the failed ruleset and journal excerpt for the post-incident note.
 
 ## Related
