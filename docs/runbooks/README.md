@@ -49,10 +49,13 @@ How to undo or recover if something goes wrong.
 | RB-005 | Add New Application | [05-add-new-application.md](05-add-new-application.md) |
 | RB-006 | Portfolio Cut-over / Rollback | [06-portfolio-cutover-rollback.md](06-portfolio-cutover-rollback.md) |
 | RB-007 | Cloudflare Tunnel | [07-cloudflare-tunnel.md](07-cloudflare-tunnel.md) |
+| RB-008 | Network Changes — Safe Apply & Break-Glass | [08-network-safe-apply.md](08-network-safe-apply.md) |
+| RB-009 | NetBird DNS / :53 Migration & Rollback | [09-netbird-dns-migration.md](09-netbird-dns-migration.md) |
 
 ## Principles
 
 - Prefer runbooks over tribal knowledge.
 - Every procedure that can break production must have a tested rollback path.
+- Network and firewall changes follow [RB-008](08-network-safe-apply.md): labeled change, dead-man timer, second verified session, console break-glass. They are never dispatched from CI.
 - Update the “Last Tested” date whenever the procedure is successfully executed.
 - Keep steps concrete; avoid “configure the thing appropriately.”
