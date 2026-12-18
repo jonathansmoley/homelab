@@ -56,8 +56,9 @@ runner and never auto-applied from CI.
 
 ### 3. Apply with the dead-man switch
 
-1. Add the change as a **labeled** rule, using a unique comment such as
-   `comment "homelab-deadman-<id>"`.
+1. Add the change as a **labeled** rule. In `nft`, the comment follows the
+   verdict, for example:
+   `nft add rule inet homelab input ... accept comment "homelab-deadman-<id>"`.
 2. Capture its handle:
    `nft -a list chain inet homelab input | grep 'homelab-deadman-<id>'`.
 3. Store the handle in the root-only state directory.
@@ -74,8 +75,9 @@ the revert to the journal. It does **not** flush the ruleset.
 2. Refresh sudo credentials in that session (`sudo -v`).
 3. Run the change-specific verification checks.
 4. Only then cancel the timer:
-   `systemctl stop homelab-network-deadman@<id>.timer`, and remove the state
-   file. Log the confirmation time.
+   `homelab-network-deadman confirm <id>`. This stops the timer and clears its
+   state; the confirmed rule stays in place. For a temporary test rule, delete
+   it by handle after confirmation. Log the confirmation time.
 
 ### 5. Pin NetBird when changing the overlay
 
@@ -121,4 +123,4 @@ the revert to the journal. It does **not** flush the ruleset.
 - [RB-009: NetBird DNS / :53 migration](09-netbird-dns-migration.md)
 - [RB-004: Recover host service](04-recover-host-service.md)
 - [Networking & traffic flows](../architecture/02-networking.md)
-- [Dispatch runner model](../../../../provisioning/docs/dispatch-runner.md) — explicitly **not** used for network changes
+- [Dispatch runner model](../../../provisioning/docs/dispatch-runner.md) — explicitly **not** used for network changes
