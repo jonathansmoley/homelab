@@ -8,6 +8,11 @@
 > for the platform direction. The
 > [wayfinder map #1](https://github.com/jonathansmoley/homelab/issues/1) holds
 > the plan that replaces this one.
+>
+> **Cleanup note (2026-12-22):** AdGuard Home, dnsmasq, OpenBao, Proxmox/PVE,
+> LXC, and the private bridges have been removed. See
+> [`docs/architecture/06-host-baseline.md`](docs/architecture/06-host-baseline.md)
+> for the current bare-metal baseline.
 
 ## Project Overview
 

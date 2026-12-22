@@ -1,115 +1,124 @@
-# Host Baseline & Prune List
+# Host Baseline
 
-**Status:** Inventory 2026-12-18; proposed target, **not applied**.
-**Scope:** Bare-metal Debian host that runs NetBird, AdGuard Home, Caddy,
-Cloudflare Tunnel, and the portfolio service.
+**Status:** Current baseline — cleanup applied 2026-12-22.
+**Scope:** Bare-metal Debian 13 host serving the portfolio through Cloudflare
+Tunnel/Caddy and Ollama through NetBird.
 
-This is the working inventory for homelab #6. It records what exists now, the
-target state, and the keep/remove/replace decision. It is a **documentation
-change only**: nothing is removed or reconfigured here. Codifying declared
-absence in `provisioning` is a separate change under the
-[minimum-viable Ansible pattern](../../../provisioning/docs/ansible-pattern.md).
+The host is a single bare-metal Debian 13 machine. AdGuard Home, dnsmasq,
+OpenBao, Proxmox/PVE, LXC, the private bridges, Tailscale, Podman, rpcbind,
+and postfix were removed on 2026-12-22. Future services are added only when
+there is an actual need.
 
 Addresses, peer identities, and device names are written as role placeholders
-(`<overlay-address>`, `<bridge-mgmt>`, `<bridge-isolated-a/b>`). Real values
-stay in gitignored operator configuration, not in this public repository.
+(`<lan-address>`, `<lan-gateway>`, `<overlay-address>`). Real values stay in
+gitignored operator configuration, not in this public repository.
 
 ## 1. Packages
 
-| Package / source | Current | Target | Action | Why / verification |
+| Package / source | Current | Target | Action | Why |
 | --- | --- | --- | --- | --- |
-| `netbird`, `netbird-ui` | 0.85.0, vendor repo enabled | Same version, pinned | **Keep + pin** | Overlay remote access; pin and hold per RB-008. |
-| AdGuard Home (vendor binary) | Installed, systemd-managed | Keep | **Keep** | Split DNS; rewrites verified specific-before-wildcard. |
-| `caddy`, `cloudflared` | Distro/vendor packages, enabled | Keep | **Keep** | Public ingress path and internal TLS. |
-| `tailscale`, `tailscale-archive-keyring`, vendor repo | Installed; repo commented out; units disabled | Absent | **Remove** | Superseded by NetBird; no active peer or listener. |
-| `proxmox-ve`, `pve-*`, `libpve-*`, `proxmox-*`, PVE kernels | Installed; no enabled PVE service; enterprise source disabled | Absent | **Remove** | Half-removed hypervisor stack; no workloads. Confirm no boot dependence before removal. |
-| `podman`, `podman-compose` | Installed; no containers | Absent | **Remove** | Empty runtime; container adoption deferred by design. |
-| LXC packages (`lxc*`, `lxcfs`) | Installed; no containers | Absent | **Remove** | Empty runtime; leftover from hypervisor era. |
-| `rpcbind` | Installed, active, listening on all addresses | Absent | **Remove** | Portmapper has no consumer; wide listener. |
-| `postfix` | Installed, active, loopback `:25`, empty queue | Absent | **Remove** | No local mail consumer identified; confirm before removal. |
+| `netbird`, `netbird-ui` | 0.85.0, vendor repo enabled, apt preference + hold | Same version, pinned | **Keep** | Overlay remote access. |
+| `caddy` | Distro package, enabled | Keep | **Keep** | Public loopback origin and the internal Ollama site. |
+| `cloudflared` | Vendor package, enabled | Keep | **Keep** | Outbound tunnel for the public portfolio. |
 | `ollama` | Installed, loopback only | Keep | **Keep** | Local operator inference service. |
+| `ifupdown`, `nftables`, `chrony`, `smartmontools`, `systemd-resolved` | Installed | Keep | **Keep** | Direct NIC networking, host firewall, time, disk health, host resolver. |
+| `openssh-server`, GitHub Actions runner | Installed | Keep | **Keep** | Operator and deployment access over NetBird. |
+| AdGuard Home, `dnsmasq` | Removed | Absent | **Absent** | No host DNS server; `.internal` split DNS is no longer pursued. |
+| OpenBao | Removed | Absent | **Absent** | No secret-storage service on the host. |
+| `proxmox-ve`, `pve-*`, `libpve-*`, `proxmox-*`, PVE kernels | Removed; Debian-native boot/LVM packages restored | Absent | **Absent** | Bare metal; no hypervisor layer. |
+| LXC packages (`lxc*`, `lxcfs`) | Removed | Absent | **Absent** | No containers; leftovers from the hypervisor era. |
+| `tailscale`, Tailscale repo/key | Removed | Absent | **Absent** | Superseded by NetBird. |
+| `podman`, `podman-compose`, container tooling | Removed | Absent | **Absent** | Empty runtime; container adoption deferred. |
+| `rpcbind`, `postfix` | Removed | Absent | **Absent** | No consumers; wide/listening services removed. |
+| `ifupdown2`, bridge utilities | Removed | Absent | **Absent** | Networking uses Debian `ifupdown` on the physical NIC. |
 
 ## 2. systemd units
 
-| Unit | Current | Target | Action |
-| --- | --- | --- | --- |
-| `netbird.service` | active, enabled | active, enabled, version-held | **Keep** |
-| `AdGuardHome.service` | active, enabled, web UI loopback-only | Keep | **Keep** |
-| `caddy.service` | active, enabled | Keep | **Keep** |
-| `cloudflared.service` | active, enabled | Keep | **Keep** |
-| `portfolio.service`, `portfolio-deploy.timer` | active/enabled | Keep | **Keep** |
-| `chronyd`, `ssh.service` | active, enabled | Keep; sshd config replaced | **Replace config** |
-| `tailscaled.service`, `tailscale-wait-online.service` | disabled, inactive | Absent | **Remove** |
-| `caddy-api.service`, `podman*.service`, `lxc@.service` | disabled | Absent | **Remove** |
-| `lxc.service`, `lxc-net.service`, `lxc-monitord.service`, `lxcfs.service` | active/enabled | Absent | **Remove** (after confirming no containers) |
-| `rpcbind.service`, `postfix.service` | active/enabled | Absent | **Remove** |
-| `unattended-upgrades` | inactive | inactive | **Keep** (updates stay operator-controlled) |
+| Unit | State | Action |
+| --- | --- | --- |
+| `netbird.service` | active, enabled, version-held | **Keep** |
+| `caddy.service` | active, enabled; starts after NetBird | **Keep** |
+| `cloudflared.service` | active, enabled | **Keep** |
+| `portfolio.service`, `portfolio-deploy.timer` | active/enabled | **Keep** |
+| `ollama.service` | active, enabled, loopback only | **Keep** |
+| `nftables.service`, `networking.service`, `systemd-resolved.service` | active, enabled | **Keep** |
+| `ssh.service`, `chrony.service`, `smartmontools.service` | active, enabled | **Keep** |
+| `actions.runner.jonathansmoley-provisioning.benedict.service` | active, enabled | **Keep** |
+| `AdGuardHome.service`, `openbao.service`, `dnsmasq.service` | removed | **Absent** |
+| `lxc*`, `lxcfs*`, PVE/Ceph/frr/zfs/libvirt units | removed | **Absent** |
+| `tailscaled.service`, `podman*.service`, `rpcbind.service`, `postfix.service` | removed | **Absent** |
 
 ## 3. Interfaces and routes
 
-| Interface / route | Current | Target | Action |
-| --- | --- | --- | --- |
-| `lo` | Loopback | Keep | **Keep** |
-| Physical LAN link | No address; no service bound | Unaddressed, no ingress | **Keep** |
-| `<bridge-mgmt>` | Up; default route; DNS/HTTPS listeners | Keep | **Keep** |
-| `<bridge-isolated-a/b>` | Down / no-carrier; DNS and HTTPS listeners configured | Keep until clients are defined; document no-carrier | **Keep + review** |
-| NetBird interface (`wt0`) | Up; overlay route and local DNS listener | Keep; DNS moves to loopback | **Keep** |
-| Forward/NAT rules | Isolated bridges → management bridge; masquerade | Keep, narrow to documented flows | **Replace after review** |
+| Interface / route | State | Action |
+| --- | --- | --- |
+| `lo` | Loopback | **Keep** |
+| Physical NIC | Up; static `<lan-address>/24`; default via `<lan-gateway>` | **Keep** |
+| `wt0` | Up; overlay address `<overlay-address>` | **Keep** |
+| Private bridges (`vmbr*`) | Removed; no addresses, routes, NAT, or firewall branches | **Absent** |
+
+There are no bridge forward/NAT rules. NetBird manages its own routing/NAT
+rules while running.
 
 ## 4. Listeners
 
-| Listener | Current | Target | Action |
-| --- | --- | --- | --- |
-| NetBird local DNS | `<overlay-address>:53` (UDP/TCP) | `127.0.0.1:5053` | **Replace** — see RB-009 |
-| AdGuard DNS | `<bridge-mgmt>:53`, `<bridge-isolated-a>:53` | Add `<overlay-address>:53`; keep bridge listeners | **Replace** — see RB-009 |
-| systemd-resolved stubs | `127.0.0.53:53`, `127.0.0.54:53` | Keep | **Keep** |
-| sshd | `0.0.0.0:22` and `[::]:22`; password auth enabled | Bind only to approved private interfaces; key-only | **Replace** |
-| Portmapper | `0.0.0.0:111` | Absent | **Remove** |
-| Local mail | `127.0.0.1:25` | Absent | **Remove** |
-| Caddy | `127.0.0.1:8080` (origin), `127.0.0.1:2019` (admin), private `:443` sites | Keep | **Keep** |
-| AdGuard web UI | `127.0.0.1:3000` | Keep | **Keep** |
-| Cloudflared metrics | Loopback only | Keep | **Keep** |
-| Operator tooling (inference, agent) | Loopback only | Keep | **Keep** |
-| NetBird internals (WireGuard port, local proxy, ephemeral loopback port) | As installed | Keep; no manual rule | **Keep** |
+| Listener | State | Action |
+| --- | --- | --- |
+| SSH | `0.0.0.0:22` and `[::]:22`; input firewall permits only overlay access | **Keep** |
+| Caddy public origin | `127.0.0.1:8080` -> portfolio `127.0.0.1:4321` | **Keep** |
+| Caddy internal site | `<overlay-address>:443` (internal CA) -> Ollama `127.0.0.1:11434` | **Keep** |
+| Caddy admin API | `127.0.0.1:2019` | **Keep** |
+| Cloudflared metrics | `127.0.0.1:20241` | **Keep** |
+| Ollama | `127.0.0.1:11434` | **Keep** |
+| systemd-resolved stubs | `127.0.0.53:53`, `127.0.0.54:53` | **Keep** |
+| NetBird local resolver | Loopback-only; NetBird-managed | **Keep** |
+| AdGuard/dnsmasq, OpenBao, bridge IPs, portmapper, local mail | Absent | **Absent** |
+
+No service is intentionally exposed on the LAN or a public interface. Public
+traffic reaches the host only through the outbound Cloudflare Tunnel.
 
 ## 5. Firewall (`nftables`)
 
-| Rule / policy | Current | Target | Action |
-| --- | --- | --- | --- |
-| Input and forward policies | `drop` | `drop` | **Keep** |
-| Loopback, established/related, ICMP | Accepted | Keep | **Keep** |
-| Overlay SSH and HTTPS | Allowed from overlay interface | Keep, scoped to approved peers | **Keep + review** |
-| Overlay DNS to management bridge | Allowed on `:53` | Redirect to overlay AdGuard listener | **Replace** — see RB-009 |
-| Isolated bridge DNS/HTTPS allowances | Broad | Narrow to documented clients | **Replace after review** |
-| Ad-hoc changes | Not labeled | Every temporary change labeled and dead-man armed | **Replace** — see RB-008 |
-| Forward/masquerade | Isolated bridges to management bridge | Keep, no LAN ingress | **Keep + review** |
+| Rule / policy | State | Action |
+| --- | --- | --- |
+| Input policy | `drop`; loopback and established/related accepted; ICMP allowed | **Keep** |
+| Overlay access | `iifname "wt0" tcp dport { 22, 443 } accept` | **Keep** |
+| Forward policy / NAT | No bridge forward or NAT rules | **Keep absent** |
+| Local-LAN ingress | Denied by default input policy | **Keep** |
+
+Use [RB-008](../runbooks/08-network-safe-apply.md) for any network-affecting
+change.
 
 ## 6. Resolver ownership
 
-`/etc/resolv.conf` is a regular file whose contents describe a
-systemd-resolved stub configuration. The target is a single documented owner
-for host resolution; the discrepancy is a **preflight check in RB-009**, not a
-change in this inventory. Do not rewrite resolver files during the DNS
-migration unless the preflight explicitly requires it.
+`systemd-resolved` owns host resolution. `/etc/resolv.conf` points at the
+resolved stub, and `/etc/systemd/resolved.conf` sets public upstream DNS
+(`DNS=<resolver>` and `Domains=~.`). The host does not run a DNS server, and
+there is no split-DNS zone or `*.internal` name service. `ollama.internal` is
+a Caddy site name; operators either resolve the overlay address locally or use
+an explicit `--resolve`/hosts entry. NetBird's local resolver behavior is
+managed by NetBird and is not an AdGuard/dnsmasq remnant.
 
-## 7. Version pinning
+## 7. Boot, firmware, and pinning
 
-No apt preference or hold currently pins NetBird. The target is an apt
-preference plus `apt-mark hold` for `netbird` and `netbird-ui` at the verified
-version, with no unattended upgrades. Vendor repos for superseded products
-should be absent, not merely commented out.
+- EFI boot uses the Debian shim/grub entry first; the Proxmox NVRAM entry,
+  `/boot/efi/EFI/proxmox`, and `/boot/pve` are removed.
+- `/boot/grub/grub.cfg` contains only Debian kernels.
+- `netbird` and `netbird-ui` are held at the verified `0.85.0` version with an
+  apt preference and `apt-mark hold`. Unattended upgrades remain disabled.
 
-## Applying this list
+## Applying and verifying changes
 
-1. Review this table against live state before each removal; host state drifts.
+1. Review the live state before changing anything; host state can drift.
 2. Perform network-affecting steps only under [RB-008](../runbooks/08-network-safe-apply.md).
-3. Land removals as declared absence in `provisioning`, then apply through the
-   accepted Ansible pattern; do not hand-remove and call it done.
-4. Update this table in the same PR that changes the target state.
+3. Codify removals and new services in `provisioning` as declared absence or
+   explicit roles; do not make hand edits the only record.
+4. Update this page in the same change that alters the baseline.
 
 ## Related
 
+- [High-level architecture](01-high-level.md)
 - [Networking & traffic flows](02-networking.md)
+- [Public serving & security posture](05-public-serving.md)
 - [RB-008: Network changes — safe apply and break-glass](../runbooks/08-network-safe-apply.md)
-- [RB-009: NetBird DNS / :53 migration](../runbooks/09-netbird-dns-migration.md)
 - [RB-004: Recover host service](../runbooks/04-recover-host-service.md)

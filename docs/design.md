@@ -9,6 +9,11 @@
 > and [`decisions/0002-portfolio-first-public-serving.md`](decisions/0002-portfolio-first-public-serving.md).
 > The current milestone is serving the portfolio publicly; the rewrite is tracked
 > on the [wayfinder map #1](https://github.com/jonathansmoley/homelab/issues/1).
+>
+> **Cleanup note (2026-12-22):** AdGuard Home, dnsmasq, OpenBao, Proxmox/PVE,
+> LXC, and all private bridges were removed. The current host baseline is
+> [`docs/architecture/06-host-baseline.md`](architecture/06-host-baseline.md);
+> the rest of this document is historical target design.
 
 ---
 

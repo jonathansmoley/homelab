@@ -11,81 +11,70 @@ flowchart LR
     NBMgmt[NetBird hosted management]
 
     subgraph Host["Bare-metal Debian host"]
-        Firewall[nftables - LAN ingress denied]
-        Peer[NetBird peer / route advertiser]
-        DNS[AdGuard Home DNS]
+        NIC[Physical NIC - direct ifupdown]
+        Firewall[nftables - default-deny input]
+        Peer[NetBird peer on wt0]
         Proxy[Caddy - internal TLS]
+        PublicProxy[Caddy - loopback HTTP]
         Tunnel[Cloudflare Tunnel]
-        Services[Loopback-bound host services]
+        Portfolio[Portfolio Node SSR]
+        Ollama[Ollama loopback API]
     end
 
     NBPeers <--> NBMgmt
     NBMgmt -. peer coordination .-> Peer
-    NBPeers -->|Split DNS + private route| DNS
-    NBPeers -->|HTTPS on approved interface| Proxy
-    Proxy -->|Loopback upstreams| Services
+    NBPeers -->|SSH / HTTPS to overlay address| Firewall
+    Firewall --> Peer
+    Firewall --> Proxy
+    Proxy -->|Loopback upstream| Ollama
     Internet --> CF
     CF -->|Established outbound tunnel| Tunnel
-    Tunnel --> Proxy
-    LAN -.->|Denied| Firewall
+    Tunnel -->|Loopback HTTP 127.0.0.1:8080| PublicProxy
+    PublicProxy -->|Loopback HTTP 127.0.0.1:4321| Portfolio
+    LAN -.->|Denied by input policy| Firewall
+    NIC --> Firewall
 ```
 
-- Debian 13 runs directly on bare metal; private bridge interfaces are used
-  for authorized DNS and routing paths.
-- The host's LAN interface is not an allowed service ingress path.
-- AdGuard Home DNS listens on the private bridge addresses only. It excludes
-  the LAN address and the address used by NetBird's local DNS forwarder.
-- NetBird advertises the required private route. Split DNS sends the
-  `internal` match domain to AdGuard over the authorized route.
-- AdGuard has a wildcard `*.internal` rewrite to the host's NetBird address.
-  Individual HTTPS names also require matching Caddy site blocks.
-- Caddy binds only to the approved NetBird and private bridge addresses;
-  internal sites use Caddy's internal CA and proxy to loopback services.
-- Host `nftables` denies local-LAN ingress and permits only explicitly
-  configured NetBird service traffic, including HTTPS to Caddy and DNS to
-  AdGuard. The current broad NetBird test policy must be narrowed to the
-  required operator flows.
-- Cloudflare Tunnel is an outbound connection to Caddy. It does not require
-  public SSH or direct public host ports. The public-serving policy — topology,
-  headers, edge controls, caching, `www`, and cutover — is specified in
+- Debian 13 runs directly on bare metal.
+- The physical NIC is configured with static IPv4 addressing by Debian
+  `ifupdown`; there are no `vmbr*` bridges, VLAN anchors, or subnet routes.
+- The host has one overlay address on NetBird's `wt0` interface. Authorized
+  peers reach SSH on port 22 and Caddy's internal HTTPS site on port 443 through
+  that overlay address.
+- Host `nftables` has a default-deny input policy. It permits loopback,
+  established/related traffic, ICMP, and TCP 22/443 entering on `wt0`. There
+  are no forward or NAT rules.
+- Cloudflare Tunnel is an outbound connection to Caddy's public loopback
+  listener. It requires no public SSH, public port, port forward, or origin
+  certificate. The public-serving policy is in
   [05-public-serving.md](05-public-serving.md).
 
-## Internal DNS and Routing
+## Name Resolution and Internal Access
 
-```mermaid
-flowchart TB
-    Remote[Authorized NetBird peer]
-    NB[NetBird split DNS: internal]
-    AGH[AdGuard DNS listeners on private bridges]
-    Wildcard[*.internal rewrite -> host NetBird address]
-    Caddy[Caddy internal HTTPS sites]
-    Ollama[Ollama loopback API]
-    Bao[OpenBao UI/API]
-    AGHUI[AdGuard web UI]
+The host does not run AdGuard Home, dnsmasq, or any other DNS server. Host
+resolution is owned by `systemd-resolved`, with upstream resolvers configured
+in `/etc/systemd/resolved.conf`. There is no host-provided `*.internal` zone or
+NetBird split-DNS nameserver group.
 
-    Remote --> NB --> AGH
-    AGH --> Wildcard --> Caddy
-    Caddy --> Ollama
-    Caddy -. planned .-> Bao
-    Caddy -. planned .-> AGHUI
+`https://ollama.internal` remains a Caddy site bound to the host's NetBird
+overlay address with Caddy's internal CA. Because the host no longer resolves
+`*.internal`, an operator workstation must either use a local hosts entry
+pointing `ollama.internal` at `<overlay-address>` or pass the mapping directly,
+for example:
+
+```sh
+curl -sk --resolve ollama.internal:443:<overlay-address> https://ollama.internal/api/tags
 ```
 
-`ollama.internal` is the currently configured Caddy route. The wildcard DNS
-rewrite makes names resolve to the host's NetBird address, but each service
-still needs a Caddy site block and a loopback upstream. Add `openbao.internal`
-and `adguard.internal` only after verifying their UI/API listeners. The LAN is
-not an AdGuard client network.
-
-The proposed resolver move — NetBird to loopback, AdGuard to the overlay
-`:53` address — and its rollback are specified in
-[RB-009](../runbooks/09-netbird-dns-migration.md). It is not yet applied.
+The operator workstation trusts Caddy's internal CA root certificate. Admin
+APIs (Caddy admin, Cloudflared metrics, Ollama) stay on loopback and are not
+reachable directly over NetBird.
 
 ## Firewall Policy
 
 - Input policy is default-deny. Keep LAN ingress blocked.
-- Permit only documented NetBird source/destination ports, including DNS to
-  AdGuard and HTTPS to Caddy.
-- Do not infer access from DNS resolution: DNS names resolving to the NetBird
+- Permit only documented overlay ports: SSH (22) and HTTPS (443) on `wt0`.
+- Do not infer access from name resolution: DNS names resolving to the overlay
   address do not grant route or firewall permission.
 - Keep admin APIs loopback-only unless there is a specific authorized client
   path and a narrow firewall rule.
@@ -93,6 +82,8 @@ The proposed resolver move — NetBird to loopback, AdGuard to the overlay
   labeled timed rollback, and a verified second NetBird session. Follow
   [RB-008](../runbooks/08-network-safe-apply.md); do not stop or restart
   firewall services as a shortcut.
+- [RB-009](../runbooks/09-netbird-dns-migration.md) is superseded: AdGuard and
+  the bridge-based DNS migration no longer exist.
 
 ## Management and Deployment Path
 
@@ -113,9 +104,8 @@ sequenceDiagram
 
 - NetBird management is hosted; no self-hosted control plane is planned.
 - Local-LAN access to host services is denied. Public access, when intended,
-  is through Cloudflare Tunnel and an explicit Caddy route.
+  is through Cloudflare Tunnel and the explicit Caddy public site.
 - Keep actual host addresses, NetBird peer addresses, and device identities
   in private operator configuration, not repository documentation.
-- The current→target inventory of packages, units, listeners, and firewall
-  rules is in [06-host-baseline.md](06-host-baseline.md). It is a prune plan,
-  not an executed change.
+- The current inventory of packages, units, listeners, and firewall rules is
+  in [06-host-baseline.md](06-host-baseline.md).

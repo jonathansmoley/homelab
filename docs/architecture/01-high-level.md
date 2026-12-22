@@ -1,5 +1,10 @@
 # High-Level Architecture
 
+Current state as of 2026-12-22: a minimized bare-metal Debian 13 host with a
+direct physical NIC, NetBird overlay, host firewall, Caddy, Cloudflare Tunnel,
+the portfolio Node SSR service, Ollama, and the GitHub Actions runner. AdGuard
+Home, dnsmasq, OpenBao, Proxmox/PVE, LXC, and all private bridges were removed.
+
 ```mermaid
 flowchart TB
     Internet((Internet))
@@ -10,68 +15,56 @@ flowchart TB
     GHA[GitHub Actions]
 
     subgraph Host["Bare-metal Debian 13 host"]
-        Peer[NetBird peer]
-        Firewall[nftables]
-        subgraph Core["Native systemd-managed services"]
-            AdGuard[AdGuard Home]
-            OpenBao[OpenBao]
-            Ollama[Ollama]
-            Caddy[Caddy internal TLS proxy]
-            PostgreSQL[(PostgreSQL)]
-            Prometheus[Prometheus]
-            Grafana[Grafana]
-            Loki[Loki]
+        NIC[Physical NIC - direct]
+        Firewall[nftables default-deny input]
+        Peer[NetBird peer wt0]
+        subgraph Core["Native systemd-managed services (current)"]
+            Ollama[Ollama - loopback]
+            Caddy[Caddy]
+            PublicSite[Caddy public loopback site]
             Tunnel[Cloudflare Tunnel]
+            Portfolio[Portfolio Node SSR - loopback]
         end
-        App[Host application workloads]
     end
 
     NetBirdMgmt -. peer coordination .-> Peer
-    Remote -->|NetBird route and split DNS| Peer
+    Remote -->|SSH / HTTPS over overlay| Firewall
     GH --> GHA
     GHA -->|NetBird / SSH| Host
-    Remote -->|HTTPS internal services| Caddy
-    Caddy -->|Loopback upstreams| Ollama
-    Caddy -. planned site .-> OpenBao
-    Caddy -. planned site .-> AdGuard
-    Caddy --> App
+    Firewall --> Peer
+    Firewall --> Caddy
+    Caddy -->|Loopback upstream| Ollama
     Cloudflare -->|Established tunnel| Tunnel
-    Tunnel --> Caddy
-    App --> PostgreSQL
-    App -.->|Fetch secrets| OpenBao
-    Prometheus --> Core
-    Prometheus --> App
-    Prometheus --> Grafana
-    Loki --> Grafana
-    Firewall -. protects .-> Host
+    Tunnel --> PublicSite
+    PublicSite -->|Loopback upstream| Portfolio
+    NIC --> Firewall
 ```
 
-## Notes
+## Current Services
 
-- The host is bare-metal Debian 13 with no hypervisor layer.
-- Core services run natively under systemd. Ollama is bound to loopback with
-  Intel iGPU acceleration (`OLLAMA_VULKAN=1`, `OLLAMA_IGPU_ENABLE=1`) and
-  systemd resource limits. Its dedicated service user has render/video device
-  access.
-- AdGuard DNS listens on the private bridge addresses, not the LAN or the
-  NetBird local DNS listener. NetBird split DNS routes the `internal` domain
-  to AdGuard through the advertised private route.
-- AdGuard's wildcard `*.internal` rewrite points names at the host's NetBird
-  address. Caddy binds only to approved private addresses, uses its internal
-  CA, and proxies named services to loopback.
-- `ollama.internal` is configured. Caddy sites for `openbao.internal` and
-  `adguard.internal` are still to be added after confirming each service's
-  local UI/API listener.
-- Caddy starts after NetBird and binds only to the NetBird and private bridge
-  addresses. Its internal CA root certificate is trusted on the operator
-  workstation.
-- Host `nftables` denies local-LAN ingress. NetBird access is private and must
-  be scoped to required ports. A temporary broad NetBird peer policy remains
-  to be narrowed; no public SSH or direct public host ports are used.
-- Cloudflare Tunnel provides intentional public ingress to Caddy. Private
-  administration sites are not published through the tunnel. The public path
-  and its security posture are specified in
-  [05-public-serving.md](05-public-serving.md).
-- Application deployment targets the Debian host over NetBird/SSH. Container
-  runtime selection for application workloads remains subject to firewall
-  review.
+- `netbird.service` provides private remote access on `wt0` using the host's
+  pinned 0.85.0 client. Authorized peers reach SSH and Caddy HTTPS on the
+  overlay address.
+- `caddy.service` serves two isolated sites: `https://ollama.internal` bound to
+  the NetBird overlay address with Caddy's internal CA, and the public
+  `http://jonathansmoley.com` origin bound to `127.0.0.1:8080`.
+- `cloudflared.service` connects outbound to Cloudflare and forwards only the
+  public hostname to Caddy's loopback listener.
+- `portfolio.service` runs the Astro Node SSR site on `127.0.0.1:4321`;
+  `portfolio-deploy.timer` pulls versioned releases.
+- `ollama.service` runs on loopback with Intel iGPU acceleration and systemd
+  resource limits.
+- `nftables.service` enforces a default-deny input policy with only loopback,
+  established/related, ICMP, and `wt0` TCP 22/443 allowed.
+- `systemd-resolved` owns host DNS with public upstream resolvers. The host
+  does not run a DNS server and does not provide a `*.internal` DNS zone.
+- A GitHub Actions runner on the host supports the `provisioning` repository.
+
+## Deferred / Not Installed
+
+PostgreSQL, Prometheus, Grafana, Loki, OpenBao/secrets management, and backup
+tooling are not installed. They remain candidate future modules, not part of
+the running host. The public path and security posture are specified in
+[05-public-serving.md](05-public-serving.md); current host state is in
+[06-host-baseline.md](06-host-baseline.md), and network flows are in
+[02-networking.md](02-networking.md).

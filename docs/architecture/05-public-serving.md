@@ -54,6 +54,11 @@ reach the overlay listener.
 The tunnel ingress contains public hostnames only. No `.internal` name, no
 admin path, and no `:443` listener is published.
 
+The host no longer runs AdGuard Home or dnsmasq, so `*.internal` is not a
+host-provided DNS zone. The internal Caddy site keeps its name and is reached
+using a local hosts entry or an explicit `--resolve` mapping to the NetBird
+overlay address.
+
 ## TLS
 
 - The edge terminates client TLS with Cloudflare Universal SSL.
