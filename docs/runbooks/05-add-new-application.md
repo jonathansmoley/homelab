@@ -1,97 +1,112 @@
 # Runbook: Add New Application
 
 **ID:** RB-005  
-**Last Updated:** 2026-12-07
-**Owner:** Platform operator
+**Last Updated:** 2026-12-22  
+**Owner:** Platform operator  
 **Last Tested:** Not yet tested
 
 ## Purpose
 
-Onboard a new application onto the platform in a consistent, secure, and observable way.
+Onboard a new application in a way that preserves the current minimal,
+public-safe host baseline. Add a service only when there is an actual need;
+prefer the smallest runnable path over adding a new platform layer.
 
 ## When to Use
 
-- Introducing any new workload beyond the portfolio website
-- Creating a staging or secondary service
-- Migrating an existing external service onto the platform
+- Introducing a new workload beyond the portfolio and Ollama
+- Adding a service that needs internal or public HTTP access
+- Migrating an existing external service onto the host
 
 ## Prerequisites
 
-- NetBird connectivity and authorized SSH access to the Debian host
-- Ability to create OpenBao secrets and policies
-- Ability to update host Caddy configuration and AdGuard DNS
-- GitHub repository (or decision to place the code somewhere)
-- Understanding of the application’s runtime needs (ports, volumes, environment, database)
+- NetBird connectivity and SSH access to the host, or console access
+- Ability to update roles in the `provisioning` repo and apply reviewed changes
+- An understanding of the app's runtime, ports, volumes, environment, and
+  secret needs
+- A plan for backup/restore if the app is stateful
 
 ## Procedure
 
 1. **Decide placement**
-   - Choose a native systemd service or an approved host container runtime.
+   - Prefer a Debian package. Use a native systemd service when there is no
+     suitable package; do not assume a container runtime exists (Podman was
+     removed in the 2026-12-22 cleanup).
    - Record the service user, runtime, ports, bind addresses, persistent paths,
-     and resource limits in the deployment notes.
+     and resource limits.
+   - Create a dedicated system user/group and harden the unit where practical.
 
-2. **Prepare secrets**
-   - Create the necessary secret paths in OpenBao.
-   - Grant the application (or its deploy identity) the minimum required policy.
-   - Document the paths in this runbook or the application’s README.
+2. **Secrets**
+   - There is no OpenBao/central secret store on the host today. Keep real
+     values in root-only files or operator custody, never in Git.
+   - Document the file path, ownership, and mode. If SOPS + age lands via
+     homelab #4, migrate to that pattern.
+   - Rotate using [RB-002](02-rotate-secrets.md).
 
-3. **Database (if required)**
-   - Create a dedicated database and role in the host PostgreSQL service.
-   - Store the credentials in OpenBao.
-   - Apply any required schema / migrations.
+3. **State and backups**
+   - Keep the application stateless if possible.
+   - The host has no PostgreSQL today. Adding a database or other stateful
+     service is a platform change: settle backup/restore (RB-003 and homelab
+     #7/#8) before depending on it.
 
 4. **Install and configure**
-   - Install and run the workload directly on the Debian host using its
-     documented service manager/runtime.
-   - Keep service configuration and persistent data in documented locations.
-   - Define how configuration and secrets are injected.
-   - Add health-check endpoint if missing.
+   - Codify the service as a role in the `provisioning` repo rather than making
+     hand edits the only record.
+   - Keep configuration in documented paths and inject secrets at runtime.
+   - Add a health endpoint or documented local check.
 
-5. **Networking & exposure**
-   - Use the existing `*.internal` rewrite for internal name resolution; add a
-     per-name DNS record only if the wildcard behavior is intentionally changed.
-   - Update Caddy if the application should be publicly reachable.
-   - Bind only to loopback unless a specific network listener is required.
-   - Add a Caddy site only when HTTPS access is intended.
-   - Keep local-LAN ingress denied; scope NetBird policy and host firewall
-     rules to the required peer, listener, and port.
+5. **Networking and exposure**
+   - Bind the upstream to `127.0.0.1:<port>`.
+   - For internal access, add a Caddy site bound to the NetBird overlay address
+     with `tls internal`; do not publish it through Cloudflare Tunnel. The host
+     has no `.internal` DNS service, so operators use a local hosts entry or
+     explicit `--resolve` mapping.
+   - For public access, add only the intended public hostname to tunnel ingress
+     and Caddy's loopback public listener; never publish admin paths or SSH.
+   - Host firewall permits only loopback, established/related, ICMP, and
+     `wt0` TCP 22/443. Any new port or rule is a network change: follow
+     [RB-008](08-network-safe-apply.md), scope it to required peers/ports, and
+     avoid CI dispatch.
 
 6. **CI/CD**
-   - Add or extend a GitHub Actions workflow using NetBird for private
-     connectivity and scoped SSH deployment to the host.
-   - Test a full deploy.
+   - Prefer a pull-based, versioned release artifact on the host (as the
+     portfolio uses); do not put GitHub credentials or a CI peer on the overlay.
+   - Add explicit tests and a health gate before a release is considered good.
 
 7. **Observability**
-   - Ensure logs are shipped to Loki.
-   - Expose Prometheus metrics if practical.
-   - Add a basic Grafana panel or note the queries.
+   - Use `journald`, `systemctl`, and Caddy's JSON access log. The host does
+     not run Prometheus, Grafana, or Loki; add those only when a real need
+     justifies the extra surface.
+   - Ensure the service's logs do not contain secrets.
 
 8. **Documentation**
-   - Add a short entry to `docs/design.md` or a new architecture note.
-   - Create or update any application-specific runbook steps.
-   - Update this runbook’s “Related” section with concrete paths.
+   - Update [Host baseline](../architecture/06-host-baseline.md) in the same
+     change.
+   - Add or update the application's runbook and backup/restore coverage if it
+     is stateful.
 
 ## Verification
 
-- [ ] Application deploys cleanly to the host via CI/CD
-- [ ] Secrets are fetched from OpenBao (no plaintext in the image or repo)
-- [ ] Database connectivity works (if applicable)
-- [ ] Public or internal URL responds correctly
-- [ ] Logs appear in Loki
-- [ ] Metrics appear in Prometheus/Grafana (if instrumented)
-- [ ] Restart after reboot works automatically
+- [ ] Service starts cleanly and survives a restart/reboot
+- [ ] Unit is active/enabled as intended with no failed units
+- [ ] Listener is on the intended loopback or overlay address only
+- [ ] Public or internal URL responds with the expected status
+- [ ] Secrets are root-only and absent from Git/logs
+- [ ] Network/firewall rules are scoped and documented
+- [ ] Backup/restore path exists if the app has state
 
 ## Rollback
 
-- Stop and disable the application service when it is no longer needed.
-- Remove Caddy site blocks and DNS records.
-- Drop the database user/database if it was created solely for this app.
-- Delete or disable the OpenBao policy and secrets.
-- Revert CI/CD workflow changes.
+- Stop and disable the application service.
+- Remove its Caddy site/ingress entry and any scoped firewall rule.
+- Remove provisioning role changes and secrets for the app.
+- Remove persistent data only after confirming it is no longer needed; follow
+  the runbook's data-retention note.
 
 ## Related
 
-- RB-001 Deploy Service
-- RB-002 Rotate Secrets
-- `docs/design.md` §3 and §6
-- Existing Caddy and OpenBao configuration locations (fill in once known)
+- [Host baseline](../architecture/06-host-baseline.md)
+- [Networking & traffic flows](../architecture/02-networking.md)
+- [RB-001 Deploy Service](01-deploy-service.md)
+- [RB-002 Rotate Secrets](02-rotate-secrets.md)
+- [RB-003 Restore Backup](03-restore-backup.md)
+- [RB-008 Network Changes](08-network-safe-apply.md)

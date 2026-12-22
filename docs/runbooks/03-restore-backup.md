@@ -1,87 +1,94 @@
 # Runbook: Restore Backup
 
 **ID:** RB-003  
-**Last Updated:** 2026-12-07
-**Owner:** Platform operator
+**Last Updated:** 2026-12-22  
+**Owner:** Platform operator  
 **Last Tested:** Not yet tested
 
 ## Purpose
 
-Restore host service data or PostgreSQL logical backups from a known-good
-backup.
+Restore host configuration or service state from a known-good backup.
+
+**Current status:** Automated backup/restore is not implemented yet. The
+portfolio is stateless (content lives in Git), PostgreSQL is not installed, and
+Ollama models are treated as reproducible/excluded. Tiered backup design and
+off-host restic target remain open in homelab #7 and #8. Until those land, use
+version-controlled configuration, provider state, and root-only operator
+backups.
 
 ## When to Use
 
-- Accidental data deletion or corruption
-- Failed migration or schema change
-- Need to return a service to a previous known state
-- Disaster recovery testing
+- A host configuration file is lost or corrupted
+- A package/configuration change needs to be reverted
+- A service's persistent state is damaged
+- Restore testing once a backup repository exists
 
 ## Prerequisites
 
-- Access to the Debian host and protected backup storage
-- Knowledge of the backup schedule and retention policy
-- Sufficient disk space for the restore operation
-- NetBird connectivity or local-console access
+- NetBird SSH or physical console access
+- A known-good backup or prior source (Git, provider export, root-only copy)
+- Sufficient disk space and the ability to stop the affected service
+- Knowledge of the correct ownership and modes
 
 ## Procedure
 
-### A. Create a PostgreSQL logical backup
+### A. Stateless portfolio recovery
 
-1. Choose the database and the configured protected backup destination.
-2. From the Debian host, run `pg_dump` against the local PostgreSQL service for
-   each database and write the dumps to the configured backup destination.
-3. Confirm the dump was created and is included in the backup retention policy.
-
-### B. Restore host core service data
-
-1. Locate the protected backup of the service's configuration and persistent
-   data, including systemd overrides, Caddy's internal CA state, and
-   service-specific application configuration.
-2. Stop the affected service with `systemctl` on the Debian host.
-3. Restore its configuration/data to the documented host paths and check
-   ownership and permissions.
-4. Start the service with `systemctl` and verify its unit status and logs.
-5. Verify the service and its dependent workloads.
-
-### C. Restore PostgreSQL from logical backup (pg_dump)
-
-1. Locate the desired dump file (protected backup storage).
-2. Stop or quiesce the application that uses the database.
-3. Restore into the host PostgreSQL service:
+1. There is no application database or runtime content to restore.
+2. Rebuild the host service from the `provisioning` repo if needed.
+3. Deploy or roll back to a known-good release:
    ```bash
-   # Example – adjust for actual tooling
-   pg_restore --clean --if-exists -d <database> <backup-file>
-   # or
-   psql -d <database> < backup.sql
+   sudo portfolio-deploy --tag vX.Y.Z
    ```
-4. Restart the dependent application service on the host.
-5. Verify data integrity and application functionality.
+4. Verify the public endpoint and `portfolio.service` health.
 
-### D. Restore OpenBao data (if applicable)
+### B. Restore host configuration files
 
-1. Follow OpenBao’s documented recovery procedure for the storage backend in use.
-2. Have unseal / recovery keys available offline.
-3. Verify secrets are readable after unseal.
+1. Locate the known-good backup and record its identifier/time.
+2. Stop the affected service: `sudo systemctl stop <unit>`.
+3. Preserve the failed state before overwriting it.
+4. Restore files with the expected ownership and mode:
+   - `/etc/caddy/Caddyfile`: `root:root 0644`
+   - `/etc/systemd/system/caddy.service.d/override.conf`: `root:root 0644`
+   - `/etc/cloudflared/config.yml`: `root:root 0600`
+   - `/etc/cloudflared/<tunnel-id>.json`: `root:root 0600`
+   - Caddy state under `/var/lib/caddy/`: `caddy:caddy`, directories `0700`
+5. Validate configuration where possible, start the service, and inspect the
+   journal.
+
+### C. Restore Caddy internal CA state (if backed up)
+
+1. Stop `caddy.service`.
+2. Restore `/var/lib/caddy/.local/share/caddy/pki/authorities/local/` and
+   `/var/lib/caddy/.local/share/caddy/certificates/` with `caddy:caddy` and
+   `0700` directory permissions.
+3. Start `caddy.service`; operator devices must trust the restored root CA.
+4. Verify the public and internal endpoints.
+
+### D. Future stateful services
+
+If PostgreSQL or another stateful service is added later, add its backup and
+restore procedure here before relying on it. Follow the tiered backup design
+from homelab #7/#8: local always, off-host best-effort, with a freshness check.
 
 ## Verification
 
-- [ ] Target system or database is online
-- [ ] Application can read/write expected data
-- [ ] Critical recent records are present (spot-check)
-- [ ] Logs and metrics resume normally
-- [ ] No obvious permission or ownership issues on restored files
+- [ ] Service is active and starts after a restart
+- [ ] Ownership/modes on restored paths match the expected values
+- [ ] Public site returns `200`; internal Ollama path returns `200` if affected
+- [ ] Logs show no configuration or permission errors
+- [ ] Restore identifier and time are recorded
 
 ## Rollback
 
-- If the restore itself fails or produces worse results, re-restore from an earlier backup.
-- Keep the pre-restore snapshot or export if possible so the “bad” state can be examined later.
-- Document the exact backup identifier used.
+- If the restore fails or produces a worse state, re-restore from an older
+  known-good backup.
+- Keep the pre-restore copy of the failed files/state for comparison.
+- Record the exact backup identifier used.
 
 ## Related
 
-- Host service configuration/data backup procedure
-- Protected Caddy internal CA backup (`/var/lib/caddy/`)
-- PostgreSQL `pg_dump` scripts / cron jobs
+- [Host baseline](../architecture/06-host-baseline.md)
+- [RB-001 Deploy Service](01-deploy-service.md)
 - [RB-004 Recover Host Service](04-recover-host-service.md)
-- `docs/design.md` §8 Backup and Recovery
+- [RB-008 Network Changes](08-network-safe-apply.md)

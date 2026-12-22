@@ -1,64 +1,58 @@
 # Deployment & CI/CD Flow
 
-## Pipeline Overview
+**Status:** Current deployment model — updated 2026-12-22.
 
-```mermaid
-flowchart LR
-    Dev[Developer] -->|git push| GH[GitHub]
-    GH --> GHA[GitHub Actions]
+## Host convergence (`provisioning`)
 
-    subgraph Pipeline["GitHub Actions Workflow"]
-        Lint[Lint]
-        Test[Test]
-        Build[Build artifact]
-        Connect[Authenticate to NetBird]
-        Deploy[Deploy to Debian host]
-        Verify[Health check]
-    end
+- The `provisioning` repo holds public-safe Ansible roles for the host
+  (`portfolio`, `caddy`, `cloudflared`, `network_guard`). Real inventory,
+  addresses, and operator values live in gitignored files or CI
+  secrets/variables.
+- Pull requests run `ansible-lint` and a playbook syntax check on GitHub-hosted
+  runners. No pull-request job touches the host.
+- Live apply is explicit: either manual `ansible-playbook` from a trusted
+  NetBird peer, or a gated `workflow_dispatch` (`check|diff|apply`, with an
+  `APPLY` confirmation latch) on the self-hosted runner on the host.
+- The GitHub Actions runner is repo-scoped to `provisioning`. Network and
+  firewall changes are never dispatched from CI; use
+  [RB-008](../runbooks/08-network-safe-apply.md).
 
-    GHA --> Lint --> Test --> Build --> Connect --> Deploy --> Verify
-    Connect -->|Private network| NB[NetBird hosted network]
-    NB --> Host[Bare-metal Debian host]
-    Deploy -->|Scoped SSH| Host
-    Host --> App[systemd service or approved workload]
-```
-
-## Portfolio Deployment Sequence
+## Portfolio deployment sequence
 
 ```mermaid
 sequenceDiagram
     participant Dev as Developer
-    participant GH as GitHub
-    participant GHA as GitHub Actions
-    participant NB as NetBird hosted network
-    participant Host as Debian host
-    participant Caddy as Host Caddy service
-    participant App as Host application
-    participant DB as Host PostgreSQL
-    participant Bao as Host OpenBao
+    participant GH as GitHub / portfolio CI
+    participant Host as Host portfolio-deploy timer
+    participant App as portfolio.service
+    participant Caddy as Host Caddy
 
-    Dev->>GH: git push
-    GH->>GHA: Trigger workflow
-    GHA->>GHA: Lint, test, build artifact
-    GHA->>NB: Authenticate as authorized peer
-    GHA->>Host: Connect over private network
-    GHA->>Host: Deploy using scoped SSH
-    Host->>App: Start or restart systemd service
-    App->>DB: Query / write
-    App->>Bao: Fetch authorized secrets
-    Caddy->>App: Proxy application requests
-    GHA->>App: Health check
-    GHA-->>GH: Workflow success / failure
+    Dev->>GH: merge / tag a vX.Y.Z release
+    GH->>GH: lint, test, build tarball + .sha256
+    GH->>GH: publish public GitHub Release
+    Host->>GH: poll releases/latest every 5 minutes
+    Host->>Host: verify sha256, unpack, swap current symlink
+    Host->>App: restart and loopback health check
+    Host-->>Host: restore previous release on failure
+    Caddy->>App: proxy 127.0.0.1:4321
 ```
 
-## Notes
+- The host pulls a public, versioned release artifact. There is no CI peer on
+  NetBird and no GitHub credential on the host.
+- `portfolio-deploy.timer` runs `portfolio-deploy` every five minutes with
+  `Persistent=true`; it resolves the newest semver tag, downloads
+  `portfolio-vX.Y.Z.tar.gz` and its checksum, validates `dist/server/entry.mjs`,
+  swaps `/srv/portfolio/current`, restarts `portfolio.service`, and rolls back
+  on a failed health check.
+- Manual deploy and pinned rollback use the same script:
+  `sudo portfolio-deploy` or `sudo portfolio-deploy --tag vX.Y.Z`.
+- Public traffic enters through Cloudflare Tunnel to Caddy's loopback listener
+  and then to the loopback Node SSR service. The host has no public listener
+  and no port forward.
 
-- Core services are native systemd-managed services on bare-metal Debian 13.
-- The portfolio runtime is not yet fixed; choose between native systemd and a
-  host container runtime only after reviewing firewall integration.
-- GitHub Actions uses NetBird for private connectivity and narrowly scoped
-  SSH deployment credentials.
-- Keep secrets out of build artifacts and Git; retrieve runtime secrets from
-  OpenBao using a dedicated least-privilege identity.
-- The portfolio cut-over from its Cloudflare Worker has a separate rollback
-  procedure.
+## Current scope
+
+The portfolio is stateless: content lives in Git and there is no runtime
+database. PostgreSQL, Prometheus, Grafana, Loki, OpenBao, and backup automation
+are not installed. See [Host baseline](06-host-baseline.md) and
+[RB-001](../runbooks/01-deploy-service.md).

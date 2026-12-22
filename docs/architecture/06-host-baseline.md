@@ -1,6 +1,6 @@
 # Host Baseline
 
-**Status:** Current baseline — cleanup applied 2026-12-22.
+**Status:** Current baseline — cleanup applied 2026-12-22; Caddy and cloudflared upgraded 2026-12-22.
 **Scope:** Bare-metal Debian 13 host serving the portfolio through Cloudflare
 Tunnel/Caddy and Ollama through NetBird.
 
@@ -18,9 +18,9 @@ gitignored operator configuration, not in this public repository.
 | Package / source | Current | Target | Action | Why |
 | --- | --- | --- | --- | --- |
 | `netbird`, `netbird-ui` | 0.85.0, vendor repo enabled, apt preference + hold | Same version, pinned | **Keep** | Overlay remote access. |
-| `caddy` | Distro package, enabled | Keep | **Keep** | Public loopback origin and the internal Ollama site. |
-| `cloudflared` | Vendor package, enabled | Keep | **Keep** | Outbound tunnel for the public portfolio. |
-| `ollama` | Installed, loopback only | Keep | **Keep** | Local operator inference service. |
+| `caddy` | 2.11.9 (Caddy vendor repo), enabled | Keep | **Keep** | Public loopback origin and the internal Ollama site. |
+| `cloudflared` | 2026.12.2-2 (vendor package), enabled | Keep | **Keep** | Outbound tunnel for the public portfolio. |
+| `ollama` | Native script install, loopback only | Keep native | **Keep** | Local operator inference service; see §8. |
 | `ifupdown`, `nftables`, `chrony`, `smartmontools`, `systemd-resolved` | Installed | Keep | **Keep** | Direct NIC networking, host firewall, time, disk health, host resolver. |
 | `openssh-server`, GitHub Actions runner | Installed | Keep | **Keep** | Operator and deployment access over NetBird. |
 | AdGuard Home, `dnsmasq` | Removed | Absent | **Absent** | No host DNS server; `.internal` split DNS is no longer pursued. |
@@ -106,6 +106,21 @@ managed by NetBird and is not an AdGuard/dnsmasq remnant.
 - `/boot/grub/grub.cfg` contains only Debian kernels.
 - `netbird` and `netbird-ui` are held at the verified `0.85.0` version with an
   apt preference and `apt-mark hold`. Unattended upgrades remain disabled.
+
+## 8. Ollama packaging decision
+
+Ollama stays a **native systemd service** (`/usr/local/bin/ollama`,
+`ollama.service`), not a Quadlet/container. It is the one service where
+container packaging would fight the Intel iGPU access model, and the host has
+no container runtime after the 2026-12-22 cleanup.
+
+Its runtime semantics are captured in
+`/etc/systemd/system/ollama.service.d/override.conf`: Intel iGPU access via
+`OLLAMA_VULKAN=1` and `OLLAMA_IGPU_ENABLE=1`, loopback bind on
+`127.0.0.1:11434`, flash attention, 8192 context, `q4_0` KV cache, one loaded
+model and one parallel request, five-minute keep-alive, and
+`MemoryMax=10G` with `MemorySwapMax=0`. Revisit only if a real packaging or
+Quadlet requirement appears.
 
 ## Applying and verifying changes
 
