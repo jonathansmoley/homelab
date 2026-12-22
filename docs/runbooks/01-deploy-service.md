@@ -1,103 +1,112 @@
 # Runbook: Deploy Service
 
 **ID:** RB-001  
-**Last Updated:** 2026-12-07
-**Owner:** Platform operator
-**Last Tested:** Not yet tested
+**Last Updated:** 2026-12-22  
+**Owner:** Platform operator  
+**Last Tested:** 2026-12-22 (Caddy/cloudflared package upgrade and endpoint checks)
 
 ## Purpose
 
-Deploy or update a host application on bare-metal Debian, primarily the
-portfolio service, via CI/CD or manually when necessary. Core platform
-services are installed directly on the host and managed by systemd.
+Deploy or update host services on the bare-metal Debian host. The portfolio is
+deployed by pulling a versioned GitHub Release; core host packages such as
+Caddy and cloudflared are updated manually. There is no CI peer on NetBird.
 
 ## When to Use
 
-- Normal continuous deployment after a merge to the main branch
-- Manual redeploy after a failed automated run
-- Rolling back to a previous known-good application version
-- First-time deployment of a new service version
+- Normal portfolio deployment after a version tag is published
+- Manual portfolio deploy or rollback
+- Updating a core host package or approved service unit
+- First-time setup of a new service release
 
 ## Prerequisites
 
-- NetBird connectivity and scoped SSH access to the Debian host
-- An approved release artifact or container image, if the selected runtime
-  requires one
-- For a host core service, the approved package or vendor release and its
-  documented systemd unit
-- OpenBao (or GitHub Secrets) containing any required runtime secrets
-- Caddy configuration already present on the host for the target hostname
-  (for public services)
+- NetBird SSH access to the host, or physical console access
+- For portfolio: a published `vX.Y.Z` GitHub Release with tarball and `.sha256`
+- For host packages: root access, repository availability, and a root-only
+  backup of the affected configuration/state
+- Network/firewall changes are out of scope here; use
+  [RB-008](08-network-safe-apply.md)
 
 ## Procedure
 
-### Internal HTTPS access through Caddy
+### A. Portfolio release (normal path)
 
-For a private service UI such as OpenBao or AdGuard Home:
-
-1. Confirm the application UI/API is enabled and listens only on loopback.
-   Record the actual port; do not assume a setup port is still used.
-   For OpenBao, enable its UI and set its advertised API address to the
-   internal HTTPS hostname so redirects use the proxy URL.
-2. Confirm the AdGuard `*.internal` rewrite resolves the service name to the
-   host's NetBird address. No per-service DNS record is needed while the
-   wildcard rewrite remains in place.
-3. Add a Caddy site for the service name, bound only to the approved NetBird
-   and private bridge addresses, with `tls internal` and a reverse proxy to
-   the verified loopback listener.
-4. Validate the Caddyfile, then reload Caddy using its supported procedure.
-   Do not add the private management name to Cloudflare Tunnel ingress.
-5. Confirm the operator device trusts Caddy's internal root CA and its
-   NetBird policy permits DNS plus HTTPS to the host.
-6. Test the HTTPS URL from an authorized NetBird peer and confirm it fails
-   from the local LAN.
-
-### Automated path (preferred)
-
-1. Push or merge the desired commit to the main branch of the application repository.
-2. Confirm the GitHub Actions workflow starts.
-3. Monitor the workflow:
-   - Lint and tests pass
-   - Build and tests succeed
-   - Deploy step connects through NetBird and updates the host application
-4. Wait for the health-check step to succeed.
-
-### Manual path (break-glass)
-
-1. Select the target:
-   - Connect over NetBird to the Debian host.
-2. Connect with SSH:
+1. In the portfolio repository, merge and publish the desired `vX.Y.Z` tag.
+2. Confirm GitHub Actions publishes `portfolio-vX.Y.Z.tar.gz` and its checksum
+   to the GitHub Release.
+3. On the host, watch the pull-based deploy:
    ```bash
-   ssh <deploy-user>@<host-netbird-address>
+   systemctl status portfolio-deploy.timer
+   sudo journalctl -u portfolio-deploy.service -u portfolio -f
    ```
-3. Update the service using its deployment method:
-   - **Core host service:** update its package or approved release, then use
-     `systemctl` to restart the corresponding unit.
-   - **Application workload:** install the approved artifact using its
-     documented deployment method.
-4. Confirm the service is healthy.
+4. The timer runs every five minutes, verifies the checksum, swaps
+   `/srv/portfolio/current`, restarts `portfolio.service`, and health-checks the
+   loopback listener. A failed deploy restores the previous release.
+5. Verify the public endpoint and service state (see Verification).
+
+### B. Portfolio manual deploy or rollback
+
+```bash
+sudo portfolio-deploy                 # newest semver release
+sudo portfolio-deploy --tag vX.Y.Z    # pinned release / rollback
+sudo systemctl start portfolio-deploy.service
+```
+
+### C. Core host package or unit update (manual)
+
+1. Inspect current versions and the apt simulation:
+   ```bash
+   apt-cache policy <package>
+   sudo apt-get update
+   sudo apt-get -s install --only-upgrade <package>
+   ```
+2. Back up affected config/state to a root-only directory, for example:
+   - Caddy: `/etc/caddy/Caddyfile`, `/etc/systemd/system/caddy.service.d/`
+   - cloudflared: `/etc/cloudflared/config.yml` and the root-only credentials
+     JSON referenced by it
+   - Service-specific persistent directories that cannot be regenerated
+3. Upgrade packages while preserving existing conffiles:
+   ```bash
+   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade \
+     -o Dpkg::Options::="--force-confold" \
+     -o Dpkg::Options::="--force-confdef" <package>
+   ```
+4. Validate configuration before or after package restart:
+   ```bash
+   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+   ```
+5. Restart the service if the package post-install did not do so, then verify
+   unit state, listeners, and logs:
+   ```bash
+   sudo systemctl restart <unit>
+   systemctl status <unit> --no-pager
+   sudo ss -ltnp
+   sudo journalctl -u <unit> -n 50 --no-pager
+   ```
 
 ## Verification
 
-- [ ] Target service is running the expected package/release or image version
-- [ ] Application health endpoint returns success (or site loads)
-- [ ] Caddy is routing correctly (HTTPS certificate valid)
-- [ ] Recent logs appear in Loki
-- [ ] Metrics are being scraped (if instrumented)
+- [ ] Service is active and enabled where it should start on boot
+- [ ] Listener is on the intended loopback or NetBird overlay address only
+- [ ] `curl -sS -o /dev/null -w '%{http_code}\n' https://jonathansmoley.com/` returns `200`
+- [ ] Internal Ollama check returns `200`:
+  `curl -skS -o /dev/null -w '%{http_code}\n' --resolve ollama.internal:443:<overlay-address> https://ollama.internal/api/tags`
+- [ ] Caddy access log is receiving JSON entries
+- [ ] No failed systemd units or repeating errors in the journal
 
 ## Rollback
 
-1. Identify the previous known-good package/release or image version from
-   deployment notes.
-2. Restore the previous release using its package/vendor rollback procedure or
-   redeploy the previous artifact using the automated workflow or manual path.
-3. Re-run verification steps.
-4. If database migrations were involved, consult the database rollback notes before proceeding.
+- **Portfolio:** run `sudo portfolio-deploy --tag <previous-version>`; the
+  previous release and symlink are retained within the prune window.
+- **Host package:** reinstall the previous package version if available, or
+  restore the saved configuration and restart the service. Validate again.
+- **Network/firewall change:** do not improvise; follow
+  [RB-008](08-network-safe-apply.md) and the saved ruleset snapshot.
 
 ## Related
 
-- `docs/design.md` §6 Deployment Strategy
 - [Deployment & CI/CD flow](../architecture/03-deployment.md)
-- OpenBao paths used by the service (document concrete paths here once created)
-- Grafana application dashboard
-- RB-006 (Portfolio Cut-over / Rollback) for DNS/traffic changes
+- [Host baseline](../architecture/06-host-baseline.md)
+- [RB-004 Recover Host Service](04-recover-host-service.md)
+- [RB-006 Portfolio Cut-over / Rollback](06-portfolio-cutover-rollback.md)
+- [RB-008 Network Changes](08-network-safe-apply.md)

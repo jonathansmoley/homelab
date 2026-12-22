@@ -1,5 +1,12 @@
 # ADR 0001: Platform direction after the 2026-12 review
 
+> **Historical record (2026-12-22):** This ADR captures the 2026-12-07
+> direction. The cleanup later removed AdGuard Home, dnsmasq, OpenBao,
+> Proxmox/PVE, LXC, and the private bridges; `*.internal` split DNS is no
+> longer pursued. For current state see
+> [Host baseline](../architecture/06-host-baseline.md).
+
+
 - **Status:** Accepted, partially superseded by
   [ADR 0002](0002-portfolio-first-public-serving.md) — specifically decision
   13's "portfolio stays on the Worker" clause and the immediate sequencing.
