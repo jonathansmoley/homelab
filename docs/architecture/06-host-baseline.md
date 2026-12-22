@@ -1,6 +1,6 @@
 # Host Baseline
 
-**Status:** Current baseline — cleanup applied 2026-12-22; Caddy and cloudflared upgraded 2026-12-22.
+**Status:** Current baseline — cleanup applied 2026-12-22; Caddy, cloudflared, and NetBird upgraded 2026-12-22.
 **Scope:** Bare-metal Debian 13 host serving the portfolio through Cloudflare
 Tunnel/Caddy and Ollama through NetBird.
 
@@ -17,7 +17,7 @@ gitignored operator configuration, not in this public repository.
 
 | Package / source | Current | Target | Action | Why |
 | --- | --- | --- | --- | --- |
-| `netbird`, `netbird-ui` | 0.85.0, vendor repo enabled, apt preference + hold | Same version, pinned | **Keep** | Overlay remote access. |
+| `netbird`, `netbird-ui` | 0.85.2, vendor repo enabled, apt preference + hold | Same version, pinned | **Keep** | Overlay remote access. |
 | `caddy` | 2.11.9 (Caddy vendor repo), enabled | Keep | **Keep** | Public loopback origin and the internal Ollama site. |
 | `cloudflared` | 2026.12.2-2 (vendor package), enabled | Keep | **Keep** | Outbound tunnel for the public portfolio. |
 | `ollama` | Native script install, loopback only | Keep native | **Keep** | Local operator inference service; see §8. |
@@ -104,7 +104,7 @@ managed by NetBird and is not an AdGuard/dnsmasq remnant.
 - EFI boot uses the Debian shim/grub entry first; the Proxmox NVRAM entry,
   `/boot/efi/EFI/proxmox`, and `/boot/pve` are removed.
 - `/boot/grub/grub.cfg` contains only Debian kernels.
-- `netbird` and `netbird-ui` are held at the verified `0.85.0` version with an
+- `netbird` and `netbird-ui` are held at the verified `0.85.2` version with an
   apt preference and `apt-mark hold`. Unattended upgrades remain disabled.
 
 ## 8. Ollama packaging decision

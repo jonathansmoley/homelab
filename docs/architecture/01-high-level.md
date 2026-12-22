@@ -43,7 +43,7 @@ flowchart TB
 ## Current Services
 
 - `netbird.service` provides private remote access on `wt0` using the host's
-  pinned 0.85.0 client. Authorized peers reach SSH and Caddy HTTPS on the
+  pinned 0.85.2 client. Authorized peers reach SSH and Caddy HTTPS on the
   overlay address.
 - `caddy.service` serves two isolated sites: `https://ollama.internal` bound to
   the NetBird overlay address with Caddy's internal CA, and the public
