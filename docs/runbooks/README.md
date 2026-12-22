@@ -50,7 +50,7 @@ How to undo or recover if something goes wrong.
 | RB-006 | Portfolio Cut-over / Rollback | [06-portfolio-cutover-rollback.md](06-portfolio-cutover-rollback.md) |
 | RB-007 | Cloudflare Tunnel | [07-cloudflare-tunnel.md](07-cloudflare-tunnel.md) |
 | RB-008 | Network Changes — Safe Apply & Break-Glass | [08-network-safe-apply.md](08-network-safe-apply.md) |
-| RB-009 | NetBird DNS / :53 Migration & Rollback | [09-netbird-dns-migration.md](09-netbird-dns-migration.md) |
+| RB-009 | NetBird DNS / :53 Migration & Rollback (superseded) | [09-netbird-dns-migration.md](09-netbird-dns-migration.md) |
 
 ## Principles
 

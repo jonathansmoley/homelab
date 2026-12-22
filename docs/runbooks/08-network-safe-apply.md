@@ -20,13 +20,13 @@ runner and never auto-applied from CI.
 
 - Any `nftables` rule add, replace, or delete
 - Changes to NetBird DNS/resolver settings, routes, or interface bindings
-- Changes to AdGuard bind addresses or nameserver groups
+- Changes to the physical interface configuration or `ifupdown` networking
 - sshd listen addresses or authentication changes
 - Any change that can cut off overlay access to the host
 
 ## Prerequisites
 
-- Root shell on the host, or physical / hypervisor console access
+- Root shell on the host, or physical console access
 - A second verified session from a different authorized overlay peer
 - Root-only state directory: `/var/lib/homelab/network-deadman`
 - Helper: `/usr/local/sbin/homelab-network-deadman`
@@ -90,7 +90,7 @@ the revert to the journal. It does **not** flush the ruleset.
 
 ### 6. Break-glass (overlay unavailable or DNS lost)
 
-1. Use physical / hypervisor console, not the overlay.
+1. Use the physical console, not the overlay.
 2. Stop the NetBird service to clear overlay DNS and routes:
    `systemctl stop netbird.service`.
 3. Cancel any armed timer and delete the labeled rule by handle, or restore
@@ -138,8 +138,8 @@ the revert to the journal. It does **not** flush the ruleset.
 
 ## Related
 
-- [Host baseline & prune list](../architecture/06-host-baseline.md)
-- [RB-009: NetBird DNS / :53 migration](09-netbird-dns-migration.md)
+- [Host baseline](../architecture/06-host-baseline.md)
+- [RB-009: NetBird DNS / :53 migration (superseded)](09-netbird-dns-migration.md)
 - [RB-004: Recover host service](04-recover-host-service.md)
 - [Networking & traffic flows](../architecture/02-networking.md)
 - [Dispatch runner model](../../../provisioning/docs/dispatch-runner.md) — explicitly **not** used for network changes
