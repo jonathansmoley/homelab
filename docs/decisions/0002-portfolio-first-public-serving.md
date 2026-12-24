@@ -6,6 +6,9 @@
 - **Tracking:** Wayfinder map [#1](https://github.com/jonathansmoley/homelab/issues/1)
 - **Supersedes:** ADR 0001 decision 13's "portfolio stays on the Worker until the
   platform is ready", and the immediate sequencing in ADR 0001.
+- **Partially superseded by:** [ADR 0003](0003-platform-runtime-and-provisioning.md)
+  (public-safe `provisioning` repo with Ansible + OpenTofu split, and the
+  runtime/secrets/fallback direction).
 
 ## Context
 
