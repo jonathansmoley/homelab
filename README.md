@@ -19,4 +19,10 @@ Caddy, Cloudflare Tunnel, the portfolio site, and Ollama.
 - **[docs/decisions/](docs/decisions/)** — decision records; older records may
   contain superseded services and are retained for provenance.
 
-Operator state and Ansible roles live in the separate `provisioning` repo.
+Operator state and Ansible/OpenTofu content live in the separate `provisioning`
+repo. The public `homelab` repo holds durable artifacts only (ADRs, architecture,
+runbooks); planning and work status live on the
+[Homelab Projects v2 board](https://github.com/users/jonathansmoley/projects/3)
+and in per-repo issues/PRs. Any PR that changes host behavior or an operating
+procedure must update the relevant document in the same PR.
+
