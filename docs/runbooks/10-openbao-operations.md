@@ -3,7 +3,7 @@
 **ID:** RB-010  
 **Last Updated:** 2026-12-24  
 **Owner:** jsmoley  
-**Last Tested:** Not yet tested (design procedure; OpenBao is not deployed)
+**Last Tested:** 2026-12-24 (config deployed and service running sealed; init/unseal/bootstrap not yet exercised)
 
 ## Purpose
 
@@ -24,55 +24,72 @@ and [ADR 0003](../decisions/0003-platform-runtime-and-provisioning.md).
 ## Prerequisites
 
 - Access to the `podman_svc` systemd user manager (linger enabled, ADR 0003 #18).
-- `bao` CLI available on the host (matching the deployed OpenBao version).
+- `bao` CLI 2.7.4 at `/usr/local/bin/bao` (extracted from the pinned image).
 - 1Password access to the 5 unseal key shares, plus the second offline custody
   location holding at least one share.
-- Internal CA and its leaf certificate for `127.0.0.1:8200` (L1, ADR 0004 #31).
+- Internal CA at `/root/openbao-ca/ca.crt` (root-only key) and its leaf
+  certificate for `127.0.0.1`/`localhost` (L1, ADR 0004 #31). Client commands
+  use `BAO_CACERT=/root/openbao-ca/ca.crt` via `sudo -n`.
 - No public listener; only loopback (and overlay address if explicitly enabled).
 - Network/firewall changes follow [RB-008](08-network-safe-apply.md) and are
   never dispatched from CI.
 
 ## Procedure
 
-Paths below are planned, not yet created: `<OPENBAO_DATA_DIR>` (e.g.
-`/var/lib/openbao`, owned by `podman_svc`), `<CONFIG_DIR>` (quadlet/config
-directory for `podman_svc`), and `<BACKUP_DIR>` (`/var/backups/openbao`).
+Live paths on benedict (`provisioning` `roles/openbao`, merged in PR #18/#19):
+`<OPENBAO_DATA_DIR>` = `/var/lib/openbao` (host, mode `0700`), audit dir
+`/var/log/openbao` (host, mode `0750`), `<CONFIG_DIR>` =
+`/home/podman_svc/openbao` (TLS under `tls/`, config under `config/`), and
+`<BACKUP_DIR>` = `/var/backups/openbao`. Because the container runs as
+`openbao` uid `100:1000` under rootless Podman, host dirs are owned by the
+mapped subordinate IDs `231171:232071` (subuid/subgid start `231072`), not by
+the `podman_svc` login UID.
 
 ### 1. Bootstrap and init (once)
 
-1. Configure `openbao.hcl` with PebbleDB storage, loopback TLS listener, and
-   **no `seal` stanza** (Shamir default):
+1. The `openbao` role renders `openbao.hcl` with PebbleDB storage, TLS listener,
+   and **no `seal` stanza** (Shamir default):
 
    ```hcl
+   ui = false
+   disable_mlock = true   # rootless container cannot mlock
+
    storage "pebbledb" {
-     path = "/var/lib/openbao"
+     path = "/openbao/file"   # host /var/lib/openbao
    }
 
    listener "tcp" {
-     address     = "127.0.0.1:8200"
-     tls_cert_file = "<CONFIG_DIR>/tls/openbao.crt"
-     tls_key_file  = "<CONFIG_DIR>/tls/openbao.key"
+     address       = "0.0.0.0:8200"  # published only on 127.0.0.1:8200
+     tls_cert_file = "/openbao/tls/openbao.crt"
+     tls_key_file  = "/openbao/tls/openbao.key"
    }
 
-   audit {
-     file_path = "/var/log/openbao/audit.log"
-   }
-
-   ui = false
-   disable_mlock = false
+   api_addr     = "https://127.0.0.1:8200"
+   cluster_addr = "https://127.0.0.1:8201"
    ```
 
-2. Start the `podman_svc` quadlet and verify `bao status` reports
-   `Initialized: false`, `Sealed: true`.
-3. Initialize with 5 shares and threshold 3:
+   The file audit device is enabled via the API during bootstrap (section 7),
+   writing to `/openbao/logs/audit.log` (host `/var/log/openbao/audit.log`).
+
+2. Start the `podman_svc` quadlet (`openbao_start_service: true`, scoped
+   `--tags openbao` apply) and verify `sudo -n env
+   BAO_CACERT=/root/openbao-ca/ca.crt /usr/local/bin/bao status -address=https://127.0.0.1:8200`
+   reports `Initialized: false`, `Sealed: true`.
+3. Initialize with 5 shares and threshold 3 (run in the operator's own terminal
+   so shares and root token never enter chat/logs; redirect to a root-only file
+   and shred it after custody is recorded):
 
    ```bash
-   bao operator init -key-shares=5 -key-threshold=3
+   sudo -n sh -c 'umask 077; BAO_CACERT=/root/openbao-ca/ca.crt \
+     /usr/local/bin/bao operator init -address=https://127.0.0.1:8200 \
+     -key-shares=5 -key-threshold=3 -format=json > /root/openbao-init.json'
    ```
 
 4. **Immediately** store the 5 unseal keys as 5 separate 1Password items and
-   place at least one share in the second offline custody location. Do not write
-   shares to host disk, logs, shell history, or git.
+   place at least one share in the second offline custody location (`bosco`,
+   Windows 11 host). Store the bootstrap root token in 1Password only for the
+   duration of step 5. Do not write shares to host disk, logs, shell history,
+   or git; shred `/root/openbao-init.json` once custody is confirmed.
 5. Use the initial root token **once** to enable `kv` (KV v2), `pki`,
    `database`, the audit device, policies, and the first AppRole. Then revoke it:
 
@@ -88,7 +105,8 @@ directory for `podman_svc`), and `<BACKUP_DIR>` (`/var/backups/openbao`).
 Seal (planned maintenance or emergency):
 
 ```bash
-BAO_ADDR=https://127.0.0.1:8200 bao operator seal
+sudo -n env BAO_CACERT=/root/openbao-ca/ca.crt \
+  /usr/local/bin/bao operator seal -address=https://127.0.0.1:8200
 ```
 
 Unseal — supply 3 distinct shares. Use `-` to read from stdin so shares never
@@ -97,10 +115,12 @@ appear in shell history or process arguments:
 ```bash
 for i in 1 2 3; do
   read -rsp "Unseal key $i: " share; echo
-  printf '%s' "$share" | BAO_ADDR=https://127.0.0.1:8200 bao operator unseal -
+  printf '%s' "$share" | sudo -n env BAO_CACERT=/root/openbao-ca/ca.crt \
+    /usr/local/bin/bao operator unseal -address=https://127.0.0.1:8200 -
 done
 unset share
-BAO_ADDR=https://127.0.0.1:8200 bao status
+sudo -n env BAO_CACERT=/root/openbao-ca/ca.crt \
+  /usr/local/bin/bao status -address=https://127.0.0.1:8200
 ```
 
 Verification: `Sealed: false`, `Unseal Progress: 0/3`, `Initialized: true`.
@@ -161,9 +181,11 @@ operations.
 
 The listener CA is separate from the PKI engine root (cold-boot circularity).
 1. Keep the internal CA private key offline or in a `0600` root-owned location
-   outside `<OPENBAO_DATA_DIR>`.
-2. Issue a 90-day leaf cert with SANs `127.0.0.1`, `localhost` (and overlay IP
-   only if used), and write cert/key `0600` owned by `podman_svc`.
+   outside `<OPENBAO_DATA_DIR>` (currently `/root/openbao-ca/ca.key`, mode `0600`).
+2. Issue a leaf cert with SANs `127.0.0.1`, `localhost` (and overlay IP only if
+   used), and write cert/key with mapped ownership `231171:232071` (key `0600`,
+   cert `0644`) in `<CONFIG_DIR>/tls/`. Current leaf issued 2026-12-24, expires
+   2029-03-29 (825 days); prefer shorter rotations (e.g. 90 days) going forward.
 3. Reload/restart the OpenBao quadlet so it reads the new cert; restart local
    consumers if the CA changed.
 4. Record issuance and expiry dates. Rotate before expiry.
@@ -174,7 +196,8 @@ not the listener cert.
 ### 7. Engines, policies, and service auth (A1)
 
 Enable engines (once): `kv` v2 at `kv/`, `pki` at `pki/`, `database` at
-`database/`, and file audit at `/var/log/openbao/audit.log`.
+`database/`, and file audit at `/openbao/logs/audit.log` (host
+`/var/log/openbao/audit.log`).
 
 - **KV v2:** third-party tokens, path per service (e.g. `kv/portfolio/<name>`).
 - **PKI:** generate an internal root CA in `pki/`; define a DB-cert role with
@@ -198,14 +221,14 @@ B1 — local compressed archive:
 
 ```bash
 # Run user-manager commands as podman_svc (UID assigned in provisioning #14):
-sudo -u podman_svc XDG_RUNTIME_DIR=/run/user/<PODMAN_SVC_UID> systemctl --user stop openbao.service
-sudo install -d -m 0700 -o podman_svc -g podman_svc /var/backups/openbao
+sudo -n -u podman_svc XDG_RUNTIME_DIR=/run/user/104 systemctl --user stop openbao.service
+sudo install -d -m 0700 -o 231171 -g 232071 /var/backups/openbao
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 sudo tar -C "$(dirname <OPENBAO_DATA_DIR>)" -cf - "$(basename <OPENBAO_DATA_DIR>)" \
   | zstd -T0 > "/var/backups/openbao/openbao-$stamp.tar.zst"
 sha256sum "/var/backups/openbao/openbao-$stamp.tar.zst" \
   > "/var/backups/openbao/openbao-$stamp.sha256"
-sudo -u podman_svc XDG_RUNTIME_DIR=/run/user/<PODMAN_SVC_UID> systemctl --user start openbao.service
+sudo -n -u podman_svc XDG_RUNTIME_DIR=/run/user/104 systemctl --user start openbao.service
 # then unseal (section 2)
 ```
 
@@ -224,7 +247,7 @@ according to [homelab #8](https://github.com/jonathansmoley/homelab/issues/8).
 
 1. Stop OpenBao and move the current data dir aside (do not delete it).
 2. Verify the archive checksum, then extract into `<OPENBAO_DATA_DIR>` with
-   ownership `podman_svc:podman_svc` and mode `0700`.
+   mapped ownership `231171:232071` and mode `0700`.
 3. Start OpenBao and unseal with 3 shares from 1Password (section 2).
 4. Verify `bao status`, mounts (`bao secrets list`), audit device, policies,
    AppRoles, PKI root/roles, and database roles/leases.
