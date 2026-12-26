@@ -41,7 +41,7 @@ and [ADR 0003](../decisions/0003-platform-runtime-and-provisioning.md).
 
 ## Procedure
 
-Live paths on benedict (`provisioning` `roles/openbao`, merged in PR #18/#19):
+Live paths on benedict (`provisioning` `roles/openbao`, merged in PR #18/#19/#20/#21):
 `<OPENBAO_DATA_DIR>` = `/var/lib/openbao` (host, mode `0700`), audit dir
 `/var/log/openbao` (host, mode `0750`), `<CONFIG_DIR>` =
 `/home/podman_svc/openbao` (TLS under `tls/`, config under `config/`), and
@@ -67,6 +67,11 @@ the `podman_svc` login UID.
      address       = "0.0.0.0:8200"  # published only on 127.0.0.1:8200
      tls_cert_file = "/openbao/tls/openbao.crt"
      tls_key_file  = "/openbao/tls/openbao.key"
+
+     # Loopback-only: keep Shamir 5/3 break-glass root regeneration possible
+     # (section 5) without a long-lived privileged token on the host.
+     disable_unauthed_generate_root_endpoints = false
+     disable_unauthed_rekey_endpoints         = true
    }
 
    api_addr     = "https://127.0.0.1:8200"
@@ -117,12 +122,16 @@ the `podman_svc` login UID.
 
 ### 2. Seal / unseal on boot
 
-Seal (planned maintenance or emergency):
+Seal (planned maintenance or emergency): `bao operator seal` requires a
+root/sudo-capable token in OpenBao 2.7 (no token returns 403). With the root
+token revoked after bootstrap, restart the service to seal it cleanly:
 
 ```bash
-sudo -n env BAO_CACERT=/root/openbao-ca/ca.crt \
-  /usr/local/bin/bao operator seal -address=https://127.0.0.1:8200
+sudo -n -u podman_svc XDG_RUNTIME_DIR=/run/user/104 systemctl --user restart openbao.service
 ```
+
+If a break-glass root token has been generated (section 5), use it for
+`bao operator seal` and revoke the token afterwards.
 
 Unseal — supply 3 distinct shares. OpenBao 2.7.4's `bao operator unseal` does
 **not** accept `-` for stdin; run it with no key argument so it prompts
@@ -173,19 +182,24 @@ Record the new `Key Term` in the operator log.
 
 ### 5. Regenerate the root token (break-glass only)
 
-Requires 3 current unseal shares and the OTP generated at start:
+Requires 3 current unseal shares and the OTP generated at start. OpenBao
+2.5.3+ disables the unauthenticated `sys/generate-root/*` endpoints by default;
+the loopback-only listener in section 1 sets
+`disable_unauthed_generate_root_endpoints = false` so Shamir shares remain the
+recovery root of trust without keeping a standing privileged token on the host.
+Never enable this flag on a non-loopback listener.
 
 ```bash
 otp=$(bao operator generate-root -generate-otp)
-BAO_ADDR=https://127.0.0.1:8200 bao operator generate-root -init -otp="$otp"
-# Supply 3 unseal shares with the returned nonce:
+bao operator generate-root -init -otp="$otp"
+# Supply 3 unseal shares with the returned nonce (stdin accepted here):
 for i in 1 2 3; do
   read -rsp "Unseal key $i: " share; echo
-  printf '%s' "$share" | BAO_ADDR=https://127.0.0.1:8200 bao operator generate-root -otp="$otp" -nonce="<NONCE>" -
+  printf '%s' "$share" | bao operator generate-root -nonce="<NONCE>" -
 done
 unset share
 # Decode the returned encoded token:
-BAO_ADDR=https://127.0.0.1:8200 bao operator generate-root -decode="<ENCODED>" -otp="$otp"
+bao operator generate-root -decode="<ENCODED>" -otp="$otp"
 ```
 
 Use the token for the specific bootstrap/recovery task, then revoke it
