@@ -28,13 +28,21 @@ in offline custody, never on the host.
 | NetBird peer identity / state | `/var/lib/netbird/` (`0700 root`) | Encrypted in B1/B2. Re-enrollable from dashboard. | Re-enroll using console or second verified session (RB-008). |
 | GitHub Actions runner registration | `/opt/actions-runner/.credentials` and runner service | Regenerated on host; **excluded** from B1/B2. | Re-register runner; rotate repo secrets in GitHub settings. |
 | GitHub Actions secrets/vars | GitHub repo settings (`ANSIBLE_HOST`, `ANSIBLE_USER`, `CADDY_INTERNAL_BIND_ADDRESSES`, `TOFU_STATE_PASSPHRASE`) | 1Password + GitHub; never in Git or host backups. | Rotate in GitHub and 1Password together. |
-| Restic repository password (B2) | `/root/.config/homelab/restic-password` (`0600 root`) | 1Password + second offline custody; **excluded from B1 and B2** so a backup never contains its own key. | Create a new restic repo with a new password, migrate snapshots, then destroy the old repo. |
-| OpenTofu encrypted state passphrase | `TF_ENCRYPTION` at runtime / `TOFU_STATE_PASSPHRASE` GitHub secret | 1Password + GitHub; encrypted `terraform.tfstate` may be in B1/B2, passphrase is never on host disk or in backups. | Rotate with OpenTofu `fallback {}` key provider rollover. |
+| Restic repository password (B2) | Root-only staging copy `/root/.config/homelab/restic-password` (`0600 root`), not printed in chat/CI | **Copy into 1Password + second offline custody**, then delete the staging copy. Excluded from B1 and B2 so a backup never contains its own key. | Create a new restic repo with a new password, migrate snapshots, then destroy the old repo. |
+| OpenTofu encrypted state passphrase | Root-only staging copy `/root/.config/homelab/tofu-state-passphrase` (`0600 root`); `TF_ENCRYPTION` at runtime / `TOFU_STATE_PASSPHRASE` GitHub secret | **Copy into 1Password + second offline custody**, then delete the staging copy. Encrypted `terraform.tfstate` may be in B1/B2; the passphrase is never in Git or backups. | Rotate with OpenTofu `fallback {}` key provider rollover. |
 | App service credentials (future) | OpenBao KV v2 / database engine; Agent renders `0600` loopback credentials at boot | JIT leases, no static plaintext DB password seed (ADR 0003 #21). | OpenBao policy/role rotation; dynamic DB creds expire automatically. |
 
 **Rules:** no secret in Git, no Shamir share or restic password in any backup
 archive, no secret printed to journals/CI logs. Root-only paths stay `0600` and
 are verified by [RB-002](../runbooks/02-rotate-secrets.md).
+
+Both the restic password and the OpenTofu state passphrase were generated
+locally on 2026-12-26 into root-only staging files (`0600`) and were never
+printed in chat or CI logs; `TOFU_STATE_PASSPHRASE` is set as a GitHub secret
+for dispatch. **Operator action:** copy both values into 1Password plus the
+second offline custody location, verify the fingerprints, then shred the
+staging files with `sudo shred -u /root/.config/homelab/restic-password
+/root/.config/homelab/tofu-state-passphrase`.
 
 ## 2. Worked example: boot-time secret delivery via OpenBao Agent (#4)
 
