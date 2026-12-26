@@ -1,13 +1,18 @@
 # Host Baseline
 
-**Status:** Current baseline — cleanup applied 2026-12-22; Caddy, cloudflared, and NetBird upgraded 2026-12-22.
+**Status:** Current baseline — cleanup applied 2026-12-22; runtime substrate
+and OpenBao added 2026-12-26. Superseded where noted by
+[ADR 0003](../decisions/0003-platform-runtime-and-provisioning.md) and
+[ADR 0004](../decisions/0004-openbao-secrets-architecture.md).
 **Scope:** Bare-metal Debian 13 host serving the portfolio through Cloudflare
-Tunnel/Caddy and Ollama through NetBird.
+Tunnel/Caddy and Ollama through NetBird, with rootless Podman/OpenBao under
+`podman_svc`.
 
 The host is a single bare-metal Debian 13 machine. AdGuard Home, dnsmasq,
-OpenBao, Proxmox/PVE, LXC, the private bridges, Tailscale, Podman, rpcbind,
-and postfix were removed on 2026-12-22. Future services are added only when
-there is an actual need.
+Proxmox/PVE, LXC, the private bridges, Tailscale, rpcbind, and postfix were
+removed on 2026-12-22 and remain absent. Rootless Podman and OpenBao were
+reintroduced on 2026-12-26 under dedicated `podman_svc` (ADR 0003 #18,
+ADR 0004). Future services are added only when there is an actual need.
 
 Addresses, peer identities, and device names are written as role placeholders
 (`<lan-address>`, `<lan-gateway>`, `<overlay-address>`). Real values stay in
@@ -17,18 +22,19 @@ gitignored operator configuration, not in this public repository.
 
 | Package / source | Current | Target | Action | Why |
 | --- | --- | --- | --- | --- |
-| `netbird`, `netbird-ui` | 0.85.2, vendor repo enabled, apt preference + hold | Same version, pinned | **Keep** | Overlay remote access. |
+| `netbird`, `netbird-ui` | Vendor repo enabled; steady-state pinning removed (ADR 0003 #25) | Normal OS update policy; RB-008 dead-man helper retained | **Keep** | Overlay remote access. |
 | `caddy` | 2.11.9 (Caddy vendor repo), enabled | Keep | **Keep** | Public loopback origin and the internal Ollama site. |
 | `cloudflared` | 2026.12.2-2 (vendor package), enabled | Keep | **Keep** | Outbound tunnel for the public portfolio. |
 | `ollama` | Native script install, loopback only | Keep native | **Keep** | Local operator inference service; see §8. |
 | `ifupdown`, `nftables`, `chrony`, `smartmontools`, `systemd-resolved` | Installed | Keep | **Keep** | Direct NIC networking, host firewall, time, disk health, host resolver. |
 | `openssh-server`, GitHub Actions runner | Installed | Keep | **Keep** | Operator and deployment access over NetBird. |
 | AdGuard Home, `dnsmasq` | Removed | Absent | **Absent** | No host DNS server; `.internal` split DNS is no longer pursued. |
-| OpenBao | Removed | Absent | **Absent** | No secret-storage service on the host. |
+| `podman` (rootless) | Podman 5.4.2 under dedicated `podman_svc` (uid 104, linger, subuid/subgid `231072:65536`) | Keep | **Keep** | Container substrate for OpenBao and future services (ADR 0003 #18). No Docker/k3s. |
+| OpenBao | Rootless quadlet `openbao.container` under `podman_svc`; `127.0.0.1:8200` TLS, PebbleDB, Shamir 5/3 | Keep | **Keep** | Secrets authority for KV v2, PKI, and dynamic DB creds (ADR 0004). |
 | `proxmox-ve`, `pve-*`, `libpve-*`, `proxmox-*`, PVE kernels | Removed; Debian-native boot/LVM packages restored | Absent | **Absent** | Bare metal; no hypervisor layer. |
 | LXC packages (`lxc*`, `lxcfs`) | Removed | Absent | **Absent** | No containers; leftovers from the hypervisor era. |
 | `tailscale`, Tailscale repo/key | Removed | Absent | **Absent** | Superseded by NetBird. |
-| `podman`, `podman-compose`, container tooling | Removed | Absent | **Absent** | Empty runtime; container adoption deferred. |
+| `podman-compose`, Docker, k3s | Absent | Absent | **Absent** | Rootless Podman quadlets only (ADR 0003 #18). |
 | `rpcbind`, `postfix` | Removed | Absent | **Absent** | No consumers; wide/listening services removed. |
 | `ifupdown2`, bridge utilities | Removed | Absent | **Absent** | Networking uses Debian `ifupdown` on the physical NIC. |
 
@@ -36,17 +42,18 @@ gitignored operator configuration, not in this public repository.
 
 | Unit | State | Action |
 | --- | --- | --- |
-| `netbird.service` | active, enabled, version-held | **Keep** |
+| `netbird.service` | active, enabled, unpinned (ADR 0003 #25) | **Keep** |
 | `caddy.service` | active, enabled; starts after NetBird | **Keep** |
+| `openbao.service` (`podman_svc` user quadlet `openbao.container`) | active via `podman_svc` user manager with linger | **Keep** |
 | `cloudflared.service` | active, enabled | **Keep** |
 | `portfolio.service`, `portfolio-deploy.timer` | active/enabled | **Keep** |
 | `ollama.service` | active, enabled, loopback only | **Keep** |
 | `nftables.service`, `networking.service`, `systemd-resolved.service` | active, enabled | **Keep** |
 | `ssh.service`, `chrony.service`, `smartmontools.service` | active, enabled | **Keep** |
 | `actions.runner.jonathansmoley-provisioning.benedict.service` | active, enabled | **Keep** |
-| `AdGuardHome.service`, `openbao.service`, `dnsmasq.service` | removed | **Absent** |
+| `AdGuardHome.service`, `dnsmasq.service` | removed | **Absent** |
 | `lxc*`, `lxcfs*`, PVE/Ceph/frr/zfs/libvirt units | removed | **Absent** |
-| `tailscaled.service`, `podman*.service`, `rpcbind.service`, `postfix.service` | removed | **Absent** |
+| `tailscaled.service`, `rpcbind.service`, `postfix.service` | removed | **Absent** |
 
 ## 3. Interfaces and routes
 
@@ -70,9 +77,10 @@ rules while running.
 | Caddy admin API | `127.0.0.1:2019` | **Keep** |
 | Cloudflared metrics | `127.0.0.1:20241` | **Keep** |
 | Ollama | `127.0.0.1:11434` | **Keep** |
+| OpenBao | `127.0.0.1:8200` TLS (internal CA separate from PKI engine) | **Keep** |
 | systemd-resolved stubs | `127.0.0.53:53`, `127.0.0.54:53` | **Keep** |
 | NetBird local resolver | Loopback-only; NetBird-managed | **Keep** |
-| AdGuard/dnsmasq, OpenBao, bridge IPs, portmapper, local mail | Absent | **Absent** |
+| AdGuard/dnsmasq, bridge IPs, portmapper, local mail | Absent | **Absent** |
 
 No service is intentionally exposed on the LAN or a public interface. Public
 traffic reaches the host only through the outbound Cloudflare Tunnel.
@@ -104,8 +112,9 @@ managed by NetBird and is not an AdGuard/dnsmasq remnant.
 - EFI boot uses the Debian shim/grub entry first; the Proxmox NVRAM entry,
   `/boot/efi/EFI/proxmox`, and `/boot/pve` are removed.
 - `/boot/grub/grub.cfg` contains only Debian kernels.
-- `netbird` and `netbird-ui` are held at the verified `0.85.2` version with an
-  apt preference and `apt-mark hold`. Unattended upgrades remain disabled.
+- Steady-state NetBird version pinning was removed (ADR 0003 #25,
+  provisioning #12); updates follow normal OS policy. The RB-008 dead-man
+  helper/timer stays. Unattended upgrades remain disabled.
 
 ## 8. Ollama packaging decision
 
@@ -119,8 +128,8 @@ Its runtime semantics are captured in
 `OLLAMA_VULKAN=1` and `OLLAMA_IGPU_ENABLE=1`, loopback bind on
 `127.0.0.1:11434`, flash attention, 8192 context, `q4_0` KV cache, one loaded
 model and one parallel request, five-minute keep-alive, and
-`MemoryMax=10G` with `MemorySwapMax=0`. Revisit only if a real packaging or
-Quadlet requirement appears.
+`MemoryHigh=10G`, `MemoryMax=12G`, `MemorySwapMax=0`, and `OOMPolicy=stop`
+(ADR 0003 #19). Revisit only if a real packaging or Quadlet requirement appears.
 
 ## Applying and verifying changes
 
@@ -130,10 +139,20 @@ Quadlet requirement appears.
    explicit roles; do not make hand edits the only record.
 4. Update this page in the same change that alters the baseline.
 
+## 9. Secrets custody and backups
+
+OpenBao is the secrets authority (ADR 0004); B1 local-always backup and B2
+off-host-when-reachable design are specified in
+[Secrets custody and backups](07-secrets-custody-and-backups.md). Shamir shares,
+the restic password, and the OpenTofu state passphrase live in separate custody
+and are never stored in Git or backups.
+
 ## Related
 
 - [High-level architecture](01-high-level.md)
 - [Networking & traffic flows](02-networking.md)
 - [Public serving & security posture](05-public-serving.md)
+- [Secrets custody and backups](07-secrets-custody-and-backups.md)
 - [RB-008: Network changes — safe apply and break-glass](../runbooks/08-network-safe-apply.md)
 - [RB-004: Recover host service](../runbooks/04-recover-host-service.md)
+- [RB-010: OpenBao operations](../runbooks/10-openbao-operations.md)

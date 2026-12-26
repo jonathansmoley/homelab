@@ -195,7 +195,7 @@ Cutover was a binding swap (RB-006), not a DNS-only change.
 1. Verified apex through tunnel/origin (content, headers).
 2. Froze Worker deploys (`deploy.yml` removed; workflow disabled).
 3. Detached the Worker custom domain for the apex.
-4. Created proxied apex CNAME to `08598bdc-1bc0-4c6e-a58f-5285bf08e059.cfargotunnel.com`.
+4. Created proxied apex CNAME to `<tunnel-id>.cfargotunnel.com` (real tunnel ID is operator state, never committed).
 5. Verified `https://jonathansmoley.com` 200 with origin headers via tunnel/Caddy/Node (v0.1.0).
 6. Operator accepted cutover; Worker script retired (timeline fudged).
 
