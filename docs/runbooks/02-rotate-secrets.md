@@ -1,15 +1,17 @@
 # Runbook: Rotate Secrets
 
 **ID:** RB-002  
-**Last Updated:** 2026-12-22  
+**Last Updated:** 2026-12-26  
 **Owner:** Platform operator  
-**Last Tested:** Not yet tested
+**Last Tested:** Not yet tested (full rotation rehearsal pending real data)
 
 ## Purpose
 
-Rotate host platform credentials safely. The host does **not** run OpenBao or
-another centralized secret store; platform secrets are root-only files and
-operator-held state. The SOPS + age custody design remains open in homelab #4.
+Rotate host platform credentials safely. [ADR 0004](../decisions/0004-openbao-secrets-architecture.md)
+makes OpenBao the secrets authority for application credentials (JIT via AppRole
++ Agent); host/platform identity material remains root-only files and
+operator-held custody. See [Secrets custody and backups](../architecture/07-secrets-custody-and-backups.md)
+for the full inventory, rotation notes, and boot-time secret delivery example.
 
 ## When to Use
 
@@ -29,10 +31,15 @@ operator-held state. The SOPS + age custody design remains open in homelab #4.
 
 | Secret | Location | Rotation notes |
 | --- | --- | --- |
+| OpenBao Shamir shares (5 / threshold 3) | Never on host disk; 5 separate 1Password items + 1 share in a second offline custody location | Follow [RB-010](10-openbao-operations.md) break-glass root regeneration, then rotate shares across all custodians; bootstrap root token is always revoked. |
+| OpenBao listener CA key | `/root/openbao-ca/ca.key` (`0600 root`), public CA at `/etc/openbao/ca.crt` and `/root/openbao-ca/ca.crt` | Mint a new internal CA, update `ca.crt` on consumers, restart the OpenBao quadlet and unseal with 3 shares. Separate from the PKI engine root. |
 | Cloudflare Tunnel credentials | `/etc/cloudflared/<tunnel-id>.json`, root-only `0600`, referenced by `/etc/cloudflared/config.yml` | Regenerate/replace in Cloudflare, install the new root-only file, restart `cloudflared`, confirm tunnel connections and public `200`. |
-| Caddy internal CA | `/var/lib/caddy/.local/share/caddy/pki/authorities/local/` and issued certs under `/var/lib/caddy/.local/share/caddy/certificates/` | Back up first. To rotate, stop Caddy, move/remove the old local CA state, start Caddy to mint a new CA, then update trust on operator devices. Internal clients must re-trust the new root. |
-| NetBird peer state | `/var/lib/netbird/` (root-only profile, private keys, state) | Re-enroll from the NetBird dashboard. This can cut overlay access: use console or a second peer and follow [RB-008](08-network-safe-apply.md). |
+| Caddy internal CA | `/var/lib/caddy/.local/share/caddy/pki/authorities/local/` and issued certs under `/var/lib/caddy/.local/share/caddy/certificates/local/` (`0700 caddy`) | Back up first. To rotate, stop Caddy, move/remove the old local CA state, start Caddy to mint a new CA, then update trust on operator devices. Internal clients must re-trust the new root. |
+| NetBird peer state | `/var/lib/netbird/` (`0700 root`: profile, private keys, state) | Re-enroll from the NetBird dashboard. This can cut overlay access: use console or a second peer and follow [RB-008](08-network-safe-apply.md). |
+| B2 restic repository password | `/root/.config/homelab/restic-password` (`0600 root`), also in 1Password + second offline custody; **excluded from all backups** | Create a new restic repo with a new password, migrate snapshots, then destroy the old repo. |
+| OpenTofu state passphrase | `TF_ENCRYPTION` at runtime / `TOFU_STATE_PASSPHRASE` GitHub secret; 1Password + GitHub | Rotate with OpenTofu `fallback {}` key provider rollover; never store the passphrase in Git or backups. |
 | GitHub Actions runner / CI secrets | Runner registration on the host and repository secrets/variables in GitHub | Re-register the runner or rotate repository secrets in GitHub settings; never place values in Git or logs. |
+| Service AppRole credentials (future) | `role_id` + response-wrapped `secret_id` (`0600 podman_svc`), consumed by OpenBao Agent | Re-provision the AppRole and Agent template; dynamic DB leases expire automatically. |
 
 ## Procedure
 
@@ -70,6 +77,8 @@ operator-held state. The SOPS + age custody design remains open in homelab #4.
 ## Related
 
 - [Host baseline](../architecture/06-host-baseline.md)
+- [Secrets custody and backups](../architecture/07-secrets-custody-and-backups.md)
 - [RB-001 Deploy Service](01-deploy-service.md)
 - [RB-004 Recover Host Service](04-recover-host-service.md)
+- [RB-010 OpenBao Operations](10-openbao-operations.md)
 - [RB-008 Network Changes](08-network-safe-apply.md)

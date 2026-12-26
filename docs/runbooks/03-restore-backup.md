@@ -1,20 +1,24 @@
 # Runbook: Restore Backup
 
 **ID:** RB-003  
-**Last Updated:** 2026-12-22  
+**Last Updated:** 2026-12-26  
 **Owner:** Platform operator  
-**Last Tested:** Not yet tested
+**Last Tested:** 2026-12-26 (B1 config + Caddy internal CA restore drill)
 
 ## Purpose
 
 Restore host configuration or service state from a known-good backup.
 
-**Current status:** Automated backup/restore is not implemented yet. The
-portfolio is stateless (content lives in Git), PostgreSQL is not installed, and
-Ollama models are treated as reproducible/excluded. Tiered backup design and
-off-host restic target remain open in homelab #7 and #8. Until those land, use
-version-controlled configuration, provider state, and root-only operator
-backups.
+**Current status:** B1 local-always backup (`scripts/backup-b1.sh`) and
+non-destructive restore drill (`scripts/restore-drill.sh`) are implemented and
+verified against current host configuration and the Caddy internal CA.
+B2 off-host encrypted restic to `bosco` is deferred until the boxes share a LAN
+(homelab #7 decision 2026-12-26); B1 local is the only active tier and is not
+durability, so no irreplaceable data is stored until B2 is live and rehearsed.
+OpenBao PebbleDB consistent snapshots use the
+`--with-openbao` variant before real secrets are stored. See
+[Secrets custody and backups](../architecture/07-secrets-custody-and-backups.md)
+for the tiered design, include/exclude lists, and full restore order.
 
 ## When to Use
 
@@ -65,11 +69,34 @@ backups.
 3. Start `caddy.service`; operator devices must trust the restored root CA.
 4. Verify the public and internal endpoints.
 
-### D. Future stateful services
+### D. B1 archive restore drill (non-destructive)
+
+Verify a B1 archive without touching live paths:
+
+```bash
+sudo bash /home/jsmoley/repos/homelab/scripts/backup-b1.sh
+sudo bash /home/jsmoley/repos/homelab/scripts/restore-drill.sh /var/backups/homelab/b1-<timestamp>.tar.zst
+```
+
+The drill checks the `.sha256` checksum, extracts to a root-only scratch
+directory, diffs public config/certificates, compares sensitive credentials by
+SHA-256 only (never printing secret contents), checks ownership/modes, and
+removes the scratch directory. To actually restore from an archive, stop the
+affected service first and follow the restore order in
+[architecture/07](../architecture/07-secrets-custody-and-backups.md).
+
+For a consistent OpenBao PebbleDB archive, run
+`sudo bash scripts/backup-b1.sh --with-openbao` (briefly stops the
+`podman_svc` quadlet; requires 3-share unseal afterwards per RB-010). For B2
+off-host snapshots, use the restic password from root-only/1Password custody —
+never from inside the backup.
+
+### E. Future stateful services
 
 If PostgreSQL or another stateful service is added later, add its backup and
 restore procedure here before relying on it. Follow the tiered backup design
-from homelab #7/#8: local always, off-host best-effort, with a freshness check.
+from homelab #7/#8: local always, off-host best-effort, with a 14-day freshness
+check.
 
 ## Verification
 
@@ -89,6 +116,8 @@ from homelab #7/#8: local always, off-host best-effort, with a freshness check.
 ## Related
 
 - [Host baseline](../architecture/06-host-baseline.md)
+- [Secrets custody and backups](../architecture/07-secrets-custody-and-backups.md)
 - [RB-001 Deploy Service](01-deploy-service.md)
 - [RB-004 Recover Host Service](04-recover-host-service.md)
 - [RB-008 Network Changes](08-network-safe-apply.md)
+- [RB-010 OpenBao Operations](10-openbao-operations.md)
