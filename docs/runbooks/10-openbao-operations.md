@@ -24,12 +24,17 @@ and [ADR 0003](../decisions/0003-platform-runtime-and-provisioning.md).
 ## Prerequisites
 
 - Access to the `podman_svc` systemd user manager (linger enabled, ADR 0003 #18).
-- `bao` CLI 2.7.4 at `/usr/local/bin/bao` (extracted from the pinned image).
+- `bao` CLI 2.7.4 at `/usr/local/bin/bao` (extracted from the pinned image), on
+  `PATH` for normal shells.
 - 1Password access to the 5 unseal key shares, plus the second offline custody
   location holding at least one share.
-- Internal CA at `/root/openbao-ca/ca.crt` (root-only key) and its leaf
-  certificate for `127.0.0.1`/`localhost` (L1, ADR 0004 #31). Client commands
-  use `BAO_CACERT=/root/openbao-ca/ca.crt` via `sudo -n`.
+- Internal CA at `/root/openbao-ca/ca.key` (root-only key, `0600`); its public
+  CA cert is copied to `/etc/openbao/ca.crt` (`0644`) and client env is set by
+  `/etc/profile.d/openbao.sh` + `/etc/environment`:
+  `BAO_ADDR=https://127.0.0.1:8200`, `BAO_CACERT=/etc/openbao/ca.crt`.
+  `bao` commands then work without per-command flags. **Never** export
+  `BAO_TOKEN` in a shell profile or `/etc/environment`; pass bootstrap/recovery
+  tokens only for the single command that needs them.
 - No public listener; only loopback (and overlay address if explicitly enabled).
 - Network/firewall changes follow [RB-008](08-network-safe-apply.md) and are
   never dispatched from CI.
@@ -66,10 +71,18 @@ the `podman_svc` login UID.
 
    api_addr     = "https://127.0.0.1:8200"
    cluster_addr = "https://127.0.0.1:8201"
+
+   audit "file" "persistent" {
+     description = "Persistent audit log on the audit volume"
+     options {
+       file_path = "/openbao/logs/audit.log"
+     }
+   }
    ```
 
-   The file audit device is enabled via the API during bootstrap (section 7),
-   writing to `/openbao/logs/audit.log` (host `/var/log/openbao/audit.log`).
+   OpenBao 2.4+ refuses `bao audit enable` via the API; audit devices are
+   declared in `openbao.hcl` and enabled at start/`SIGHUP`. This writes to
+   `/openbao/logs/audit.log` (host `/var/log/openbao/audit.log`).
 
 2. Start the `podman_svc` quadlet (`openbao_start_service: true`, scoped
    `--tags openbao` apply) and verify `sudo -n env
@@ -85,11 +98,13 @@ the `podman_svc` login UID.
      -key-shares=5 -key-threshold=3 -format=json > /root/openbao-init.json'
    ```
 
-4. **Immediately** store the 5 unseal keys as 5 separate 1Password items and
-   place at least one share in the second offline custody location (`bosco`,
-   Windows 11 host). Store the bootstrap root token in 1Password only for the
-   duration of step 5. Do not write shares to host disk, logs, shell history,
-   or git; shred `/root/openbao-init.json` once custody is confirmed.
+4. **Read `/root/openbao-init.json` and capture all 6 values BEFORE deleting
+   it**: store the 5 unseal keys as 5 separate 1Password items, put at least one
+   share in the second offline custody location (`bosco`, Windows 11 host), and
+   store the bootstrap root token in 1Password only for the duration of step 5.
+   Do not paste shares into chat/logs or commit them. Only after custody is
+   verified, shred `/root/openbao-init.json` — shredding it before capturing the
+   shares permanently loses access to the initialized store.
 5. Use the initial root token **once** to enable `kv` (KV v2), `pki`,
    `database`, the audit device, policies, and the first AppRole. Then revoke it:
 
@@ -109,16 +124,16 @@ sudo -n env BAO_CACERT=/root/openbao-ca/ca.crt \
   /usr/local/bin/bao operator seal -address=https://127.0.0.1:8200
 ```
 
-Unseal — supply 3 distinct shares. Use `-` to read from stdin so shares never
-appear in shell history or process arguments:
+Unseal — supply 3 distinct shares. OpenBao 2.7.4's `bao operator unseal` does
+**not** accept `-` for stdin; run it with no key argument so it prompts
+`Key (will be hidden):` (or feed that prompt over a pty), keeping shares out of
+shell history and process arguments:
 
 ```bash
 for i in 1 2 3; do
-  read -rsp "Unseal key $i: " share; echo
-  printf '%s' "$share" | sudo -n env BAO_CACERT=/root/openbao-ca/ca.crt \
-    /usr/local/bin/bao operator unseal -address=https://127.0.0.1:8200 -
+  sudo -n env BAO_CACERT=/root/openbao-ca/ca.crt \
+    /usr/local/bin/bao operator unseal -address=https://127.0.0.1:8200
 done
-unset share
 sudo -n env BAO_CACERT=/root/openbao-ca/ca.crt \
   /usr/local/bin/bao status -address=https://127.0.0.1:8200
 ```
@@ -181,7 +196,8 @@ operations.
 
 The listener CA is separate from the PKI engine root (cold-boot circularity).
 1. Keep the internal CA private key offline or in a `0600` root-owned location
-   outside `<OPENBAO_DATA_DIR>` (currently `/root/openbao-ca/ca.key`, mode `0600`).
+   outside `<OPENBAO_DATA_DIR>` (currently `/root/openbao-ca/ca.key`, mode
+   `0600`); publish only the public CA cert to `/etc/openbao/ca.crt` (`0644`).
 2. Issue a leaf cert with SANs `127.0.0.1`, `localhost` (and overlay IP only if
    used), and write cert/key with mapped ownership `231171:232071` (key `0600`,
    cert `0644`) in `<CONFIG_DIR>/tls/`. Current leaf issued 2026-12-24, expires
@@ -195,9 +211,9 @@ not the listener cert.
 
 ### 7. Engines, policies, and service auth (A1)
 
-Enable engines (once): `kv` v2 at `kv/`, `pki` at `pki/`, `database` at
-`database/`, and file audit at `/openbao/logs/audit.log` (host
-`/var/log/openbao/audit.log`).
+File audit is already declared in `openbao.hcl` (section 1) and enabled at
+start. Enable engines (once) with the bootstrap root token: `kv` v2 at `kv/`,
+`pki` at `pki/`, and `database` at `database/`.
 
 - **KV v2:** third-party tokens, path per service (e.g. `kv/portfolio/<name>`).
 - **PKI:** generate an internal root CA in `pki/`; define a DB-cert role with
