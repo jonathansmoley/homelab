@@ -1,9 +1,9 @@
 # Runbook: OpenBao operations
 
 **ID:** RB-010  
-**Last Updated:** 2026-12-24  
+**Last Updated:** 2026-12-26  
 **Owner:** jsmoley  
-**Last Tested:** 2026-12-24 (config deployed and service running sealed; init/unseal/bootstrap not yet exercised)
+**Last Tested:** 2026-12-26 (init, declarative audit, engine bootstrap, restart-seal/unseal, and Shamir 5/3 break-glass root regeneration all rehearsed on live OpenBao 2.7.4)
 
 ## Purpose
 
@@ -41,7 +41,7 @@ and [ADR 0003](../decisions/0003-platform-runtime-and-provisioning.md).
 
 ## Procedure
 
-Live paths on benedict (`provisioning` `roles/openbao`, merged in PR #18/#19/#20/#21):
+Live paths on benedict (`provisioning` `roles/openbao`, merged in PR #18/#19/#20/#21/#22):
 `<OPENBAO_DATA_DIR>` = `/var/lib/openbao` (host, mode `0700`), audit dir
 `/var/log/openbao` (host, mode `0750`), `<CONFIG_DIR>` =
 `/home/podman_svc/openbao` (TLS under `tls/`, config under `config/`), and
@@ -90,16 +90,14 @@ the `podman_svc` login UID.
    `/openbao/logs/audit.log` (host `/var/log/openbao/audit.log`).
 
 2. Start the `podman_svc` quadlet (`openbao_start_service: true`, scoped
-   `--tags openbao` apply) and verify `sudo -n env
-   BAO_CACERT=/root/openbao-ca/ca.crt /usr/local/bin/bao status -address=https://127.0.0.1:8200`
-   reports `Initialized: false`, `Sealed: true`.
+   `--tags openbao` apply) and verify `bao status` reports
+   `Initialized: false`, `Sealed: true`.
 3. Initialize with 5 shares and threshold 3 (run in the operator's own terminal
    so shares and root token never enter chat/logs; redirect to a root-only file
    and shred it after custody is recorded):
 
    ```bash
-   sudo -n sh -c 'umask 077; BAO_CACERT=/root/openbao-ca/ca.crt \
-     /usr/local/bin/bao operator init -address=https://127.0.0.1:8200 \
+   sudo -n sh -c 'umask 077; bao operator init \
      -key-shares=5 -key-threshold=3 -format=json > /root/openbao-init.json'
    ```
 
@@ -110,11 +108,16 @@ the `podman_svc` login UID.
    Do not paste shares into chat/logs or commit them. Only after custody is
    verified, shred `/root/openbao-init.json` — shredding it before capturing the
    shares permanently loses access to the initialized store.
-5. Use the initial root token **once** to enable `kv` (KV v2), `pki`,
-   `database`, the audit device, policies, and the first AppRole. Then revoke it:
+   Performed 2026-12-26: shares are in 1Password + offline custody,
+   `/root/openbao-init.json` was shredded after the recovery rehearsal passed,
+   and the bootstrap root token was revoked.
+5. Use the initial root token **once** (in `BAO_TOKEN` for that command only)
+   to enable `kv` (KV v2), `pki`, `database`, policies, and the first AppRole.
+   The audit device is declarative in `openbao.hcl` (section 1), not enabled via
+   API. Then revoke the root token:
 
    ```bash
-   bao token revoke -self
+   BAO_TOKEN=<bootstrap-root-token> bao token revoke -self
    ```
 
    Root-token regeneration is covered in section 5; no long-lived root token is
@@ -140,11 +143,9 @@ shell history and process arguments:
 
 ```bash
 for i in 1 2 3; do
-  sudo -n env BAO_CACERT=/root/openbao-ca/ca.crt \
-    /usr/local/bin/bao operator unseal -address=https://127.0.0.1:8200
+  bao operator unseal
 done
-sudo -n env BAO_CACERT=/root/openbao-ca/ca.crt \
-  /usr/local/bin/bao status -address=https://127.0.0.1:8200
+bao status
 ```
 
 Verification: `Sealed: false`, `Unseal Progress: 0/3`, `Initialized: true`.
@@ -189,22 +190,35 @@ the loopback-only listener in section 1 sets
 recovery root of trust without keeping a standing privileged token on the host.
 Never enable this flag on a non-loopback listener.
 
+In OpenBao 2.6+, `bao operator generate-root` (including `-generate-otp` and
+`-decode`) uses the authenticated `/sys/generate-root-token/*` endpoints and
+returns 403 without a token. With the bootstrap root token revoked, use the
+unauthenticated legacy `/sys/generate-root/*` endpoints and `/sys/decode-token`
+on the loopback-only listener instead:
+
 ```bash
-otp=$(bao operator generate-root -generate-otp)
-bao operator generate-root -init -otp="$otp"
-# Supply 3 unseal shares with the returned nonce (stdin accepted here):
+# Start an attempt; capture OTP and nonce
+start=$(bao write -format=json -f sys/generate-root/attempt)
+otp=$(printf '%s' "$start" | jq -r '.data.otp')
+nonce=$(printf '%s' "$start" | jq -r '.data.nonce')
+
+# Supply 3 distinct unseal shares; key=- reads stdin so shares stay out of argv/history
+encoded=""
 for i in 1 2 3; do
   read -rsp "Unseal key $i: " share; echo
-  printf '%s' "$share" | bao operator generate-root -nonce="<NONCE>" -
+  resp=$(printf '%s' "$share" | bao write -format=json sys/generate-root/update key=- nonce="$nonce")
+  encoded=$(printf '%s' "$resp" | jq -r '.data.encoded_token // empty')
 done
 unset share
-# Decode the returned encoded token:
-bao operator generate-root -decode="<ENCODED>" -otp="$otp"
+
+# Decode locally (base64 + XOR with OTP); /sys/decode-token performs the same operation
+token=$(bao write -field=token sys/decode-token encoded_token="$encoded" otp="$otp")
 ```
 
-Use the token for the specific bootstrap/recovery task, then revoke it
-(`bao token revoke -self`) and unset `$otp`. Prefer AppRole/Agent for normal
-operations.
+Use `$token` only for the specific bootstrap/recovery task (e.g.
+`BAO_TOKEN="$token" bao operator seal`), then revoke it
+(`BAO_TOKEN="$token" bao token revoke -self`) and unset `$otp`, `$encoded`,
+`$token`. Prefer AppRole/Agent for normal operations.
 
 ### 6. Listener TLS issuance and rotation (L1)
 
@@ -226,8 +240,9 @@ not the listener cert.
 ### 7. Engines, policies, and service auth (A1)
 
 File audit is already declared in `openbao.hcl` (section 1) and enabled at
-start. Enable engines (once) with the bootstrap root token: `kv` v2 at `kv/`,
-`pki` at `pki/`, and `database` at `database/`.
+start. Engines were enabled on 2026-12-26 with the bootstrap root token:
+`kv` v2 at `kv/`, `pki` at `pki/`, `database` at `database/`, and `approle`
+auth at `approle/` (verified via `bao secrets list` / `bao auth list`).
 
 - **KV v2:** third-party tokens, path per service (e.g. `kv/portfolio/<name>`).
 - **PKI:** generate an internal root CA in `pki/`; define a DB-cert role with
@@ -296,7 +311,9 @@ according to [homelab #8](https://github.com/jonathansmoley/homelab/issues/8).
 
 - Failed unseal-key rotation: `bao operator rotate-keys -cancel`, keep old
   1Password shares; no data loss.
-- Failed root-token generation: `bao operator generate-root -cancel`.
+- Failed root-token generation: `bao delete sys/generate-root/attempt`
+  (legacy unauthenticated endpoint; `bao operator generate-root -cancel`
+  requires a token).
 - Failed certificate rotation: restore the previous cert/key pair `0600` and
   reload OpenBao; then unseal if it sealed.
 - Failed restore: stop OpenBao, restore the moved-aside original data dir,
