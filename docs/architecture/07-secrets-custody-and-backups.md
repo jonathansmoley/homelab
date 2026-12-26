@@ -98,9 +98,9 @@ template {
 |------|----------|----------|
 | `homelab-backup-b1.service` / `.timer` | Daily 03:00 | **Local always.** `scripts/backup-b1.sh` writes `/var/backups/homelab/b1-<timestamp>.tar.zst` + `.sha256` (umask `077`, dir `0700`). Exits non-zero on failure so local backup problems are visible. |
 | `homelab-backup-b1-openbao.service` | On demand / before real secrets | Consistent B1 variant that briefly stops the `podman_svc` OpenBao quadlet (`systemctl --user stop openbao.service`) before archiving `/var/lib/openbao`, then restarts it; requires manual 3-share unseal (RB-010). |
-| `homelab-backup-b2.service` / `.timer` | Daily 04:00 | **Off-host when reachable.** Probes `<bosco-overlay-address>` (ICMP + rest-server TCP with 2 s timeout). If unreachable, logs "skipped: target unreachable" and exits **0**; never fails the host. If reachable, runs encrypted `restic backup` from the local archive staging directory with `RESTIC_PASSWORD` from `/root/.config/homelab/restic-password` and records `/var/lib/homelab/backup-state/last-b2-success`. |
+| `homelab-backup-b2.service` / `.timer` | Daily 04:00 (deferred with #7) | **Off-host when reachable.** Probes `<bosco-overlay-address>` (ICMP + rest-server TCP with 2 s timeout). If unreachable, logs "skipped: target unreachable" and exits **0**; never fails the host. If reachable, runs encrypted `restic backup` from the local archive staging directory with `RESTIC_PASSWORD` from `/root/.config/homelab/restic-password` and records `/var/lib/homelab/backup-state/last-b2-success`. |
 | `homelab-backup-b2-prune.service` / `.timer` | Weekly Sun 05:00 | Separate `restic forget --prune` (retention: 7 daily, 4 weekly, 6 monthly). `restic copy` does **not** propagate deletions, so remote prune is its own job gated on reachability. |
-| `homelab-backup-freshness.service` / `.timer` | Daily 09:00 | Checks `last-b2-success` age; warns and exits non-zero if older than **14 days**, so a skipped copy cannot silently become "no backups". Does not stop services. |
+| `homelab-backup-freshness.service` / `.timer` | Daily 09:00 (deferred with #7) | Checks `last-b2-success` age; warns and exits non-zero if older than **14 days**, so a skipped copy cannot silently become "no backups". Does not stop services. |
 
 Local retention: 7 daily + 4 weekly B1 archives in `/var/backups/homelab/`
 (401 GiB free; archives of host config/state are small). B1 is a same-disk cache,
@@ -144,6 +144,13 @@ metadata, and removes the scratch directory. Run before storing real data and
 after any backup-layout change; record the result in RB-003.
 
 ## 4. Preparing `bosco` as the off-host target (#7)
+
+**Decision (2026-12-26): deferred until LAN cooldown.** B2 systemd units,
+rest-server/SFTP setup, and the 14-day freshness timer are **not deployed**.
+B1 local-always backup is the only active tier; it is a same-disk cache, not
+durability, so no real/irreplaceable data is stored until B2 is live and its
+restore is rehearsed. Revisit this section once both boxes share a LAN (or
+overlay throughput is measured and accepted) and choose rest-server vs SFTP.
 
 ADR 0004 #34 and Decision 9 require the destination to be optional. Before
 trusting it for bulk copies:

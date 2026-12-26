@@ -12,8 +12,10 @@ Restore host configuration or service state from a known-good backup.
 **Current status:** B1 local-always backup (`scripts/backup-b1.sh`) and
 non-destructive restore drill (`scripts/restore-drill.sh`) are implemented and
 verified against current host configuration and the Caddy internal CA.
-B2 off-host encrypted restic to `bosco` remains pending the target setup
-(homelab #7); OpenBao PebbleDB consistent snapshots use the
+B2 off-host encrypted restic to `bosco` is deferred until the boxes share a LAN
+(homelab #7 decision 2026-12-26); B1 local is the only active tier and is not
+durability, so no irreplaceable data is stored until B2 is live and rehearsed.
+OpenBao PebbleDB consistent snapshots use the
 `--with-openbao` variant before real secrets are stored. See
 [Secrets custody and backups](../architecture/07-secrets-custody-and-backups.md)
 for the tiered design, include/exclude lists, and full restore order.
