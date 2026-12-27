@@ -120,8 +120,9 @@ managed by NetBird and is not an AdGuard/dnsmasq remnant.
 
 Ollama stays a **native systemd service** (`/usr/local/bin/ollama`,
 `ollama.service`), not a Quadlet/container. It is the one service where
-container packaging would fight the Intel iGPU access model, and the host has
-no container runtime after the 2026-12-22 cleanup.
+container packaging would fight the Intel iGPU access model; rootless Podman
+under `podman_svc` exists only for quadlet services such as OpenBao and the
+observability stack (ADR 0003 #18/#19).
 
 Its runtime semantics are captured in
 `/etc/systemd/system/ollama.service.d/override.conf`: Intel iGPU access via
@@ -147,6 +148,16 @@ off-host-when-reachable design are specified in
 the restic password, and the OpenTofu state passphrase live in separate custody
 and are never stored in Git or backups.
 
+## 10. Observability stack (loopback-only)
+
+Prometheus (`127.0.0.1:9090`), Grafana (`127.0.0.1:3000`), Loki
+(`127.0.0.1:3100`), and Alloy run as rootless `podman_svc` quadlets alongside
+host `prometheus-node-exporter.service` (`127.0.0.1:9100`) and a 30 s cgroup
+memory textfile timer. No public, overlay, or LAN listener is added; operator
+access is via NetBird SSH port-forward. Metrics/log retention is 7 days/168 h
+and excluded from backups. See [RB-011](../runbooks/11-observability-operations.md)
+and `provisioning/docs/observability-pattern.md`.
+
 ## Related
 
 - [High-level architecture](01-high-level.md)
@@ -156,3 +167,4 @@ and are never stored in Git or backups.
 - [RB-008: Network changes — safe apply and break-glass](../runbooks/08-network-safe-apply.md)
 - [RB-004: Recover host service](../runbooks/04-recover-host-service.md)
 - [RB-010: OpenBao operations](../runbooks/10-openbao-operations.md)
+- [RB-011: Observability operations](../runbooks/11-observability-operations.md)

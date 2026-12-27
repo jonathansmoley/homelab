@@ -51,7 +51,8 @@ How to undo or recover if something goes wrong.
 | RB-007 | Cloudflare Tunnel | [07-cloudflare-tunnel.md](07-cloudflare-tunnel.md) |
 | RB-008 | Network Changes — Safe Apply & Break-Glass | [08-network-safe-apply.md](08-network-safe-apply.md) |
 | RB-009 | NetBird DNS / :53 Migration & Rollback (superseded) | [09-netbird-dns-migration.md](09-netbird-dns-migration.md) |
-| RB-010 | OpenBao Operations (design; not yet tested) | [10-openbao-operations.md](10-openbao-operations.md) |
+| RB-010 | OpenBao Operations | [10-openbao-operations.md](10-openbao-operations.md) |
+| RB-011 | Observability Operations | [11-observability-operations.md](11-observability-operations.md) |
 
 ## Principles
 
